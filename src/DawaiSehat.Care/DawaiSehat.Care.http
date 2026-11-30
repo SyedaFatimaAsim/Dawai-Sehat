@@ -1,0 +1,57 @@
+@host = http://localhost:5070
+# Placeholders only. Use your own test values and never commit real emails, passwords or phone numbers.
+@email = caregiver@example.test
+@password = CHANGE-ME-8-chars-with-a-digit1
+# One-time setup: dotnet user-secrets set "Jwt:SigningKey" "<random, 32+ characters>" --project src/DawaiSehat.Care
+# (Jwt:Issuer, Audience and ExpiresMinutes already come from appsettings.Development.json; the key is never in a file.)
+# Paste the accessToken from the login response here (the login response is not saved by this file).
+@token = PASTE_ACCESS_TOKEN
+
+# Care chal rahi hai ya nahi
+GET {{host}}/
+
+###
+
+# Signup (201). Number must be 92 followed by 10 digits.
+POST {{host}}/auth/signup
+Content-Type: application/json
+
+{
+  "name": "Test Caregiver",
+  "email": "{{email}}",
+  "password": "{{password}}",
+  "whatsappNumber": "92XXXXXXXXXX"
+}
+
+###
+
+# Login (200 with accessToken and expiresAt)
+POST {{host}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "{{email}}",
+  "password": "{{password}}"
+}
+
+###
+
+# Login with a wrong password (401, same message as an unknown email)
+POST {{host}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "{{email}}",
+  "password": "wrong-password-1"
+}
+
+###
+
+# Me with the token (200)
+GET {{host}}/me
+Authorization: Bearer {{token}}
+
+###
+
+# Me without a token (401)
+GET {{host}}/me

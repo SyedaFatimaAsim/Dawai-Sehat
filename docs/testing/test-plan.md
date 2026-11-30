@@ -168,9 +168,9 @@ Run only these: `dotnet test --filter "Category=Integration"`.
 
 | ID | Level | Scenario | Steps / input | Expected result | Priority | Status | Test name |
 |---|---|---|---|---|---|---|---|
-| CA-01 | API | Sign up | Valid email + password | 201; can log in | P1 | Planned | |
-| CA-02 | API | Login wrong password | Wrong password | 401 | P1 | Planned | |
-| CA-03 | API | No token | Call `/patients` without JWT | 401 | P1 | Planned | |
+| CA-01 | API | Sign up | Valid email + password | 201; can log in | P1 | Passing | AuthApiTests.Signup_ThenLogin_Returns201ThenTokenWithExpiry |
+| CA-02 | API | Login wrong password | Wrong password | 401 | P1 | Passing | AuthApiTests.Login_WrongPassword_Returns401 |
+| CA-03 | API | No token | Call `/me` without JWT (`/patients` comes with the patients PR) | 401; with a valid token 200 | P1 | Passing | AuthApiTests.Me_WithoutToken_Returns401, AuthApiTests.Me_WithToken_Returns200AndOwnName |
 | CA-04 | API | Add patient, valid | Valid name, number, language | 201; `PatientRegistered` in outbox | P1 | Planned | |
 | CA-05 | API | Add patient, bad number | "0300-123" | 400 with field error | P1 | Planned | |
 | CA-06 | API | Duplicate patient number | Same number twice | 409 | P2 | Planned | |
@@ -178,6 +178,21 @@ Run only these: `dotnet test --filter "Category=Integration"`.
 | CA-08 | API | Invalid dose | dose_quantity = 0 | 400 | P2 | Planned | |
 | CA-09 | Safety | Other caregiver's patient | Caregiver B requests patient of caregiver A | 404 (not 403, to avoid revealing it exists) | P1 | Planned | |
 | CA-10 | Integration | Outbox publishes | Add medicine; run outbox job | Event on `care.medications`; row marked sent | P1 | Planned | |
+| CA-11 | API | Duplicate email | Sign up twice with the same email (second in capitals) | 409 | P1 | Passing | AuthApiTests.Signup_DuplicateEmailInAnyCase_Returns409 |
+| CA-12 | API | Weak password, empty name, bad email | Password under 8 characters or without a digit; name "  "; email "not-an-email" | 400 with a field error (password, name) | P1 | Passing | AuthApiTests.Signup_WeakPassword_Returns400WithPasswordError, Signup_EmptyName_Returns400WithNameError, Signup_InvalidEmail_Returns400 |
+| CA-13 | Unit + API | Bad WhatsApp number | "0300-123", "03001234567", "+92...", 11 or 13 digits, trailing newline | Rejected (400 `whatsappNumber` at signup); `92` + 10 digits accepted | P1 | Passing | PhoneNumberTests.*, AuthApiTests.Signup_BadPhoneNumber_Returns400WithFieldError |
+| CA-14 | Unit | Token content | Create a token for a caregiver | Has `sub` (id), `email`, issuer, audience, expiry = now + `ExpiresMinutes`; no password hash or phone number | P1 | Passing | JwtTokenFactoryTests.Create_Caregiver_TokenHasSubEmailIssuerAudienceAndExpiry, Create_Caregiver_TokenHoldsNoPasswordHashOrPhoneNumber |
+| CA-15 | Unit + API | Bad tokens | Expired, tampered (signature changed), other signing key, other issuer | Rejected: validation fails / `/me` returns 401 | P1 | Passing | JwtTokenFactoryTests.Create_Token_IsRejectedWhenSignedWithAnotherKeyOrExpired, AuthApiTests.Me_TamperedToken_Returns401, Me_ExpiredToken_Returns401, Me_TokenFromAnotherIssuer_Returns401 |
+| CA-16 | API | No user enumeration | Login with an unknown email and with a wrong password | Same status 401 and the same body | P1 | Passing | AuthApiTests.Login_UnknownEmailAndWrongPassword_GiveTheSameResponse |
+| CA-17 | API | Start-up checks | `Jwt:SigningKey` missing, empty or under 32 characters; `Jwt:Issuer` or `Jwt:Audience` missing; `Jwt:ExpiresMinutes` 0 or negative; Production without `ConnectionStrings:care-db`; Development without a database | App fails to start and the error names the setting; Development without a database starts | P1 | Passing | JwtOptionsValidationTests.* |
+| CA-18 | API | Lockout | 5 wrong passwords, then the right one; 4 wrong then the right one | 401 even with the right password after 5; 200 after only 4 | P1 | Passing | AuthApiTests.Login_FiveWrongPasswords_LocksAccountEvenForTheRightPassword, Login_FourWrongPasswordsThenRightOne_StillWorks |
+| CA-19 | API | Password stored hashed | Sign up, read the row | `password_hash` set and does not contain the password; response has only `id` | P1 | Passing | AuthApiTests.Signup_StoresPasswordHashedNotPlain, Signup_ResponseDoesNotEchoPasswordOrHash |
+| CA-20 | Integration | Migration | Apply migrations to an empty database | `caregivers` exists with a UNIQUE index on `normalized_email` and snake_case columns | P1 | Passing | CareDatabaseTests.Migrate_EmptyDatabase_CreatesCaregiversTableWithUniqueEmailIndex |
+| CA-21 | API | Duplicate email race | Two signups with the same email sent at the same moment | One 201 and one 409, never 500 (the database unique index decides) | P1 | Passing | AuthApiTests.Signup_SameEmailAtTheSameTime_OneCreatedOneConflictNeverServerError |
+| CA-22 | API | Token lifetime | Token that expired 2 minutes ago (clock skew is 30 seconds) | 401 | P1 | Passing | AuthApiTests.Me_TokenExpiredTwoMinutesAgo_Returns401 |
+| CA-23 | API | Size caps | Signup with password over 128, email over 254, name over 100; fields exactly at the limit; login with password over 128 or email over 254 | Signup 400 with a field error; limits accepted; login 401 with the same body as any failed login | P1 | Passing | AuthApiTests.Signup_FieldTooLong_Returns400, Signup_FieldsAtTheLimit_Returns201, Login_PasswordOrEmailTooLong_Returns401LikeAnyFailedLogin |
+| CA-24 | API | Token algorithm and audience | Token for another audience; token signed with HS512; unsigned token with `alg: none` | `/me` returns 401 | P1 | Passing | AuthApiTests.Me_TokenForAnotherAudience_Returns401, Me_TokenSignedWithHs512_Returns401, Me_UnsignedTokenWithAlgNone_Returns401 |
+| CA-25 | Unit | `--migrate` without a database | `--migrate` with no `ConnectionStrings:care-db` (the rule is a plain method, because the test host cannot pass arguments) | Throws and names `ConnectionStrings:care-db`; no `--migrate` in Development is allowed | P1 | Passing | JwtOptionsValidationTests.MigrateWithoutConnectionString_Fails, NoMigrateWithoutConnectionString_InDevelopment_IsAllowed |
 
 ### 3.5 Events and consumers
 
