@@ -4,7 +4,7 @@ What Fatima needs to deploy each service. Claude keeps this file current and nev
 Secret and variable **names only, never values**. In .NET, `WhatsApp:Token` is set as the environment
 variable `WhatsApp__Token` (double underscore). Locally use `dotnet user-secrets`.
 
-Status: Reminder service only. Dockerfile and a production health endpoint are planned for Day 11.
+Status: Reminder and Care services (Care: login only so far). Dockerfile and a production health endpoint are planned for Day 11.
 
 ## Reminder Service (`src/DawaiSehat.Reminder`)
 
@@ -50,3 +50,31 @@ Before `UseFake=false` works, all four templates (welcome, dose reminder, missed
 - Public HTTPS URL for `GET` and `POST /webhook` (Meta calls it).
 - `POST /webhook`: 401 = missing or wrong signature (or no `AppSecret`), 413 = body over 256 KB, 200 otherwise.
 - Do not strip or re-encode the request body; the signature is checked over the raw bytes.
+
+## Care Service (`src/DawaiSehat.Care`)
+
+| Item | Value |
+|---|---|
+| Dockerfile | Not yet (Day 11) |
+| Health endpoint | `/health` and `/alive` exist but are **Development only** (ServiceDefaults), same as Reminder |
+| Database | PostgreSQL database `care_db` (same server as `reminder_db`, own database). Tables: `caregivers`, `caregiver_claims`, `caregiver_logins`, `caregiver_tokens` (Identity; the last three stay empty for now) |
+| Kafka / Redis | Not used yet |
+| Endpoints | `POST /auth/signup`, `POST /auth/login`, `GET /me` (needs a Bearer token). Patients, medicines and schedules come in the next Care PRs |
+
+### Settings and secrets
+
+| Name | Secret? | What it is |
+|---|---|---|
+| `ConnectionStrings__care-db` | **yes** (contains a password) | Npgsql connection string to `care_db`. Aspire sets it for local runs |
+| `Jwt__SigningKey` | **yes** | Key that signs login tokens. At least 32 characters, random. If it leaks, anyone can forge a login; changing it logs everybody out. The service **refuses to start** if it is missing or shorter than 32 characters |
+| `Jwt__Issuer` | no | Token issuer name, for example `dawai-sehat-care`. **Must be set outside Development** (only `appsettings.Development.json` has a default). Required |
+| `Jwt__Audience` | no | Token audience name, for example `dawai-sehat`. **Must be set outside Development.** Required |
+| `Jwt__ExpiresMinutes` | no | Token lifetime in minutes, must be above 0. **Set it outside Development** (the code default is `60`; Development file also says `60`). Tokens are refused 30 seconds after they expire |
+
+- **Migrations are a separate step**, same as Reminder: run the service once with `--migrate` (for example `dotnet DawaiSehat.Care.dll --migrate`); it applies pending migrations and exits. In Development they are applied at startup.
+- Outside Development the service refuses to start without `ConnectionStrings__care-db`; `--migrate` also fails without it.
+- Login lockout: 5 wrong passwords lock the account for 15 minutes (stored in the database, so it works with several instances).
+- If the service starts before `--migrate` has run, signup and login return 500 ("relation does not exist"). Run `--migrate` first.
+- Signup and login cap sizes (password 128, email 254, name 100 characters) before hashing.
+- **Known follow-up: rate limiting** on `/auth/login` and `/auth/signup` (per IP) is not done yet. Lockout protects single accounts only. Login also does a dummy password check for unknown emails, which narrows but does not remove timing differences.
+- Reminder will later validate these tokens, so it will need the same `Jwt__SigningKey`, `Jwt__Issuer` and `Jwt__Audience`. Not needed yet.

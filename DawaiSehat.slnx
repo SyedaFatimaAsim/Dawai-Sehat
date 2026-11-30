@@ -1,11 +1,13 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/DawaiSehat.AppHost/DawaiSehat.AppHost.csproj" />
+    <Project Path="src/DawaiSehat.Care/DawaiSehat.Care.csproj" />
     <Project Path="src/DawaiSehat.Contracts/DawaiSehat.Contracts.csproj" />
     <Project Path="src/DawaiSehat.Reminder/DawaiSehat.Reminder.csproj" />
     <Project Path="src/DawaiSehat.ServiceDefaults/DawaiSehat.ServiceDefaults.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/DawaiSehat.Care.Tests/DawaiSehat.Care.Tests.csproj" />
     <Project Path="tests/DawaiSehat.Reminder.Tests/DawaiSehat.Reminder.Tests.csproj" />
   </Folder>
 </Solution>

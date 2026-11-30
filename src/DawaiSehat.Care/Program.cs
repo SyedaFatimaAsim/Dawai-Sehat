@@ -1,0 +1,108 @@
+using DawaiSehat.Care.Data;
+using DawaiSehat.Care.Domain;
+using DawaiSehat.Care.Features.Auth;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.Tokens;
+
+var builder = WebApplication.CreateBuilder(args);
+builder.AddServiceDefaults();
+
+builder.Services.AddOpenApi();
+builder.Services.AddSingleton(TimeProvider.System);
+
+// ValidateOnStart: a missing or short signing key stops the app at start, instead of failing at the first login.
+builder.Services.AddOptions<JwtOptions>()
+    .Bind(builder.Configuration.GetSection("Jwt"))
+    .ValidateOnStart();
+builder.Services.AddSingleton<IValidateOptions<JwtOptions>, JwtOptionsValidator>(); // the rules, with a clear message
+builder.Services.AddSingleton<JwtTokenFactory>();
+
+// Each service has its own database (care_db). Aspire injects ConnectionStrings:care-db;
+// without Aspire, set it with dotnet user-secrets (it contains a password).
+builder.Services.AddDbContext<CareDbContext>((sp, options) =>
+    options.UseNpgsql(sp.GetRequiredService<IConfiguration>().GetConnectionString("care-db")
+        ?? throw new InvalidOperationException("ConnectionStrings:care-db is not set. Run through the AppHost, or use dotnet user-secrets.")));
+
+// Identity Core = password hashing, password rules and lockout, without roles or login pages.
+builder.Services.AddIdentityCore<Caregiver>(options =>
+    {
+        options.User.RequireUniqueEmail = true;
+        options.Password.RequiredLength = 8;
+        options.Password.RequireDigit = true;
+        options.Password.RequireLowercase = false;
+        options.Password.RequireUppercase = false;
+        options.Password.RequireNonAlphanumeric = false;
+        options.Lockout.AllowedForNewUsers = true;
+        options.Lockout.MaxFailedAccessAttempts = 5;
+        options.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(15);
+    })
+    .AddEntityFrameworkStores<CareDbContext>();
+
+// The JWT settings are read through IOptions when the first request arrives (not here), so tests and
+// deployments can set them after this line runs.
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
+builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
+    .Configure<IOptions<JwtOptions>>((bearer, jwt) =>
+    {
+        bearer.MapInboundClaims = false; // keep the claim name "sub" instead of a long Microsoft name
+        bearer.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidateIssuer = true,
+            ValidIssuer = jwt.Value.Issuer,
+            ValidateAudience = true,
+            ValidAudience = jwt.Value.Audience,
+            ValidateIssuerSigningKey = true,
+            IssuerSigningKey = JwtTokenFactory.SigningKey(jwt.Value),
+            ValidateLifetime = true,
+            // The default skew is 5 minutes, so a token would live 5 minutes longer than Jwt:ExpiresMinutes.
+            ClockSkew = TimeSpan.FromSeconds(30),
+            ValidAlgorithms = [SecurityAlgorithms.HmacSha256],
+        };
+    });
+builder.Services.AddAuthorization();
+
+var app = builder.Build();
+
+if (app.Environment.IsDevelopment())
+{
+    app.MapOpenApi();
+}
+
+app.MapDefaultEndpoints(); // /health and /alive (Development only, see ServiceDefaults)
+
+app.UseHttpsRedirection();
+app.UseAuthentication();
+app.UseAuthorization();
+
+app.MapGet("/", () => "Dawai Sehat Care is running");
+app.MapAuth();
+
+var hasDatabase = !string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("care-db"));
+var migrateOnly = args.Contains("--migrate");
+
+// --migrate is a one-shot deployment step. Without a database it must fail loudly, never fall through
+// to starting the web server (a deploy script would hang waiting for it to exit).
+DatabaseStartup.EnsureConnectionString(hasDatabase, migrateOnly, app.Environment.IsDevelopment());
+
+if (!hasDatabase)
+{
+    app.Logger.LogWarning("ConnectionStrings:care-db is not set: signup and login will fail. Run through the AppHost.");
+}
+
+// Migrations: `dotnet run -- --migrate` applies them and exits (the separate deployment step).
+// In Development they are also applied at startup, so a fresh database just works.
+// If the service starts in production BEFORE --migrate has run, signup and login return 500 ("relation does not exist"),
+// like Reminder. Run --migrate first. See docs/deployment-handoff.md.
+if (hasDatabase && (migrateOnly || app.Environment.IsDevelopment()))
+{
+    using var scope = app.Services.CreateScope();
+    await scope.ServiceProvider.GetRequiredService<CareDbContext>().Database.MigrateAsync();
+    if (migrateOnly) return;
+}
+
+app.Run();
+
+// Makes Program visible to WebApplicationFactory in DawaiSehat.Care.Tests.
+public partial class Program { }
