@@ -16,6 +16,15 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddOptions<JwtOptions>()
     .Bind(builder.Configuration.GetSection("Jwt"))
     .ValidateOnStart();
+// WHY also check here: ValidateOnStart only fails when app.Run() starts the host, which happens on the entry-point
+// thread AFTER builder.Build() has already handed the host to WebApplicationFactory. In tests the factory thread
+// can then read the host's services after the failed start has disposed them (ObjectDisposedException instead of the
+// real error). This callback runs inside Build() with the final configuration, so it fails first, every time.
+builder.Host.ConfigureServices((context, _) =>
+{
+    var jwt = context.Configuration.GetSection("Jwt").Get<JwtOptions>() ?? new JwtOptions();
+    if (JwtOptions.Validate(jwt) is { } error) throw new InvalidOperationException(error);
+});
 builder.Services.AddSingleton<IValidateOptions<JwtOptions>, JwtOptionsValidator>(); // the rules, with a clear message
 builder.Services.AddSingleton<JwtTokenFactory>();
 
