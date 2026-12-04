@@ -1,6 +1,7 @@
 using DawaiSehat.Care.Data;
 using DawaiSehat.Care.Domain;
 using DawaiSehat.Care.Features.Auth;
+using DawaiSehat.Care.Features.Patients;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -24,6 +25,10 @@ builder.Host.ConfigureServices((context, _) =>
 {
     var jwt = context.Configuration.GetSection("Jwt").Get<JwtOptions>() ?? new JwtOptions();
     if (JwtOptions.Validate(jwt) is { } error) throw new InvalidOperationException(error);
+
+    // Patients default to Asia/Karachi. A Linux image without tzdata cannot resolve it: better to stop at start
+    // with a clear message than to return 400 "invalid time zone" to every caregiver.
+    if (TimeZones.CheckDefaultResolves() is { } zoneError) throw new InvalidOperationException(zoneError);
 });
 builder.Services.AddSingleton<IValidateOptions<JwtOptions>, JwtOptionsValidator>(); // the rules, with a clear message
 builder.Services.AddSingleton<JwtTokenFactory>();
@@ -87,6 +92,7 @@ app.UseAuthorization();
 
 app.MapGet("/", () => "Dawai Sehat Care is running");
 app.MapAuth();
+app.MapPatients();
 
 var hasDatabase = !string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("care-db"));
 var migrateOnly = args.Contains("--migrate");

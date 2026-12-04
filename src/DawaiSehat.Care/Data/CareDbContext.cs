@@ -13,6 +13,8 @@ namespace DawaiSehat.Care.Data;
 public class CareDbContext(DbContextOptions<CareDbContext> options)
     : IdentityUserContext<Caregiver, Guid>(options)
 {
+    public DbSet<Patient> Patients => Set<Patient>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder); // Identity first, then we rename and tighten
@@ -26,6 +28,24 @@ public class CareDbContext(DbContextOptions<CareDbContext> options)
             // Identity's own email index is NOT unique. Make it unique: the second wall behind the
             // duplicate-email check (two signups at the same moment cannot both succeed).
             e.HasIndex(x => x.NormalizedEmail).IsUnique().HasDatabaseName("ux_caregivers_normalized_email");
+        });
+        modelBuilder.Entity<Patient>(e =>
+        {
+            e.ToTable("patients");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Name).HasMaxLength(100).IsRequired();
+            e.Property(x => x.WhatsappNumber).HasMaxLength(16).IsRequired();
+            e.Property(x => x.Language).HasMaxLength(2).IsRequired();
+            e.Property(x => x.TimeZone).HasMaxLength(64).IsRequired();
+
+            // Restrict: deleting a caregiver must never silently delete the patients (health data).
+            e.HasOne<Caregiver>().WithMany().HasForeignKey(x => x.CaregiverId).OnDelete(DeleteBehavior.Restrict);
+
+            // One WhatsApp number belongs to one patient, across all caregivers. The database enforces it,
+            // so two requests at the same moment cannot both succeed.
+            e.HasIndex(x => x.WhatsappNumber).IsUnique().HasDatabaseName("ux_patients_whatsapp_number");
+            // Every list and lookup filters by caregiver.
+            e.HasIndex(x => x.CaregiverId).HasDatabaseName("ix_patients_caregiver_id");
         });
         modelBuilder.Entity<IdentityUserClaim<Guid>>().ToTable("caregiver_claims");
         modelBuilder.Entity<IdentityUserLogin<Guid>>().ToTable("caregiver_logins");

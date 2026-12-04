@@ -57,9 +57,12 @@ Before `UseFake=false` works, all four templates (welcome, dose reminder, missed
 |---|---|
 | Dockerfile | Not yet (Day 11) |
 | Health endpoint | `/health` and `/alive` exist but are **Development only** (ServiceDefaults), same as Reminder |
-| Database | PostgreSQL database `care_db` (same server as `reminder_db`, own database). Tables: `caregivers`, `caregiver_claims`, `caregiver_logins`, `caregiver_tokens` (Identity; the last three stay empty for now) |
+| Database | PostgreSQL database `care_db` (same server as `reminder_db`, own database). Tables: `caregivers`, `caregiver_claims`, `caregiver_logins`, `caregiver_tokens` (Identity; the last three stay empty for now), `patients` (unique index on `whatsapp_number`, foreign key to `caregivers`; migration `AddPatients`, run `--migrate`) |
+| Time zones | Patients are stored with IANA ids (`Asia/Karachi`; Windows ids are rejected). **The Docker image must include `tzdata`** (Linux): without it `Asia/Karachi` cannot be resolved and Care refuses to start with a message naming the zone. Alpine images need `apk add tzdata`; Debian slim images need the `tzdata` package |
+| Npgsql error detail | **Never enable `Include Error Detail`** in the connection string: it puts row values (patient phone numbers) into exception messages and logs |
+| Logging | `Microsoft.EntityFrameworkCore.Update` is set to `Critical` in `appsettings.json` so expected 409 (duplicate number) is not logged as an error. Keep it when you override logging settings |
 | Kafka / Redis | Not used yet |
-| Endpoints | `POST /auth/signup`, `POST /auth/login`, `GET /me` (needs a Bearer token). Patients, medicines and schedules come in the next Care PRs |
+| Endpoints | `POST /auth/signup`, `POST /auth/login`, `GET /me`, `POST /patients`, `GET /patients`, `GET /patients/{id}` (all except signup and login need a Bearer token; no new settings). Medicines and schedules come in the next Care PR |
 
 ### Settings and secrets
 

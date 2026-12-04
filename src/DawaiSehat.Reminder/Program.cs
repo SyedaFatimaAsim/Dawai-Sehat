@@ -74,7 +74,8 @@ if (app.Environment.IsDevelopment() || useFake)
     app.MapPost("/send-template/dose-reminder", async (IWhatsappSender whatsappSender, WhatsappTemplates templates,
         string phoneNumber, string patientName, string medicines) =>
     {
-        if (!System.Text.RegularExpressions.Regex.IsMatch(phoneNumber, @"^92\d{10}$"))
+        // [0-9] and \z, not \d and $: \d matches Urdu-script digits and $ accepts a trailing newline.
+        if (!System.Text.RegularExpressions.Regex.IsMatch(phoneNumber, @"^92[0-9]{10}\z"))
             return Results.BadRequest("phoneNumber must be 92 followed by 10 digits.");
 
         TemplateMessage template;
