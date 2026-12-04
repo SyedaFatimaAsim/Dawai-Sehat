@@ -342,7 +342,7 @@ Rules: every pull request adds or updates tests **and** their entries in the tes
 
 Record this as ADR 001.
 
-## 12. Build plan: 19 Nov to 6 Dec 2026
+## 12. Build plan: 19 Nov to 8 Dec 2026
 
 Claude Code writes the code and tests; Fatima plans, reviews, merges and deploys. One task = one small pull request with its tests and test-plan rows. Several tasks run per day.
 
@@ -354,32 +354,33 @@ Claude Code writes the code and tests; Fatima plans, reviews, merges and deploys
 
 **Re-plan on 27 Nov 2026:** work paused for a few days, so the plan was extended from 2 Dec to 6 Dec. Extended features and the Gateway (YARP) move after the release; the Gateway is optional.
 
-### Done (19 Nov to 24 Nov)
+**Re-plan on 4 Dec 2026:** the deadline moves from 6 Dec to 8 Dec. Scope for 8 Dec is the reminder loop plus a minimal dashboard. The Prescription Service (photo, Gemini, RAG) and all Extended features move after the release.
+
+### Done (19 Nov to 4 Dec)
 
 | Day | Tasks |
 |---|---|
 | 19 Nov | ADR 001; solution layout; move Api into Reminder Service; CI build + test; templates submitted to Meta |
 | 20 Nov | Webhook parsing, signature check, `inbound_messages`; rule-based reply parser |
 | 24 Nov | WhatsApp template send (`dose_reminder`, `welcome_consent`, `caregiver_missed_dose`, `caregiver_unwell_alert`), PR #7 |
+| 30 Nov | Care Service: project, `care_db`, Identity + JWT signup and login (PR #9); flaky startup test fix (PR #10) |
+| 4 Dec | Care patients with per-caregiver ownership (PR #11, in review) |
 
-### Remaining: Core, then release
+### Remaining: reminder loop and minimal dashboard
 
 | Day | Tasks |
 |---|---|
-| 27 Nov | Care Service: project, `care_db`, AppHost, Identity + JWT, caregiver signup. If time: STOP opt-out in the reply parser |
-| 28 Nov | Care Service: patients, medicines, schedules, validation |
-| 29 Nov | Kafka + outbox in both services; schedule events consumed by Reminder (idempotent) |
-| 30 Nov | Scheduler, dose events, template send, reply parser connected to the webhook |
-| 1 Dec | Snooze, missed / unwell events, caregiver alerts. **The working reminder loop** |
-| 2 Dec | Prescription Service: catalog, photo upload, Gemini extraction |
-| 3 Dec | Retrieval + constrained matching, draft → confirm, RAG evaluation run. **Fatima:** first AWS deploy of Care + Reminder |
-| 4 Dec | Dashboard: login, patients, medicines, today's status, alerts, prescription confirm |
-| 5 Dec | Dockerfiles, health checks, `deployment-handoff.md`, security tests, README, test report, demo video. **Fatima:** final deploy. **Core complete** |
-| 6 Dec | Buffer and fixes |
+| 4 Dec | Care PR 3: medicines and schedules, validation |
+| 5 Dec | Kafka + outbox in Care and Reminder; schedule events consumed by Reminder (idempotent) |
+| 6 Dec | Scheduler, dose events, template send, reply parser connected to the webhook (with STOP opt-out) |
+| 7 Dec | Missed / unwell events and caregiver alerts. Minimal dashboard: login, patients, today's status, alerts. Dockerfiles, health checks, `deployment-handoff.md`. **Fatima:** first deploy of Care + Reminder |
+| 8 Dec | Fixes, README, test report, demo video. **Fatima:** final deploy. **Release** |
 
-### After the release (Extended, only if Core is done)
+There is no buffer day. If a day slips, the dashboard shrinks first (alerts and today's status before patient screens), then the Kafka work is simplified, and never the safety rules.
 
-Voice notes, Gemini fallback for text, refill prediction, appointment reminders, RAG Q&A, weekly report agent, MCP server (read-only), Gateway (YARP).
+### After the release (only if the loop is done)
+
+Prescription Service (photo, Gemini extraction, RAG matching, confirm screen), then Extended: voice notes, Gemini fallback for text, refill prediction, appointment reminders, RAG Q&A, weekly report agent, MCP server (read-only), Gateway (YARP).
 
 **Rule if a day slips:** Core first, always. Extended features move after the release in this order: MCP server, weekly report agent, RAG Q&A, appointment reminders, voice notes. A feature that is not finished is left out of `master`, not half merged.
 
