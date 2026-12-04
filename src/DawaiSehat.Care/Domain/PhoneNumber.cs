@@ -11,6 +11,8 @@ public static partial class PhoneNumber
     public static bool IsValid(string? value) => value is not null && ValidPattern().IsMatch(value);
 
     // \z, not $: "$" would also accept a trailing newline.
-    [GeneratedRegex(@"^92\d{10}\z")]
+    // [0-9], not \d: in .NET \d also matches other scripts' digits (Urdu-script, Arabic-Indic). Those would bypass
+    // the unique number rule (different text, same look) and never match the digits Meta sends in the webhook.
+    [GeneratedRegex(@"^92[0-9]{10}\z")]
     private static partial Regex ValidPattern();
 }

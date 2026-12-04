@@ -55,3 +55,48 @@ Authorization: Bearer {{token}}
 
 # Me without a token (401)
 GET {{host}}/me
+
+###
+
+# Add a patient (201 with id). Number must be 92 followed by 10 digits and unique across all patients (else 409).
+# language is "ur" or "en"; timeZone is optional (default Asia/Karachi). The owner is the logged-in caregiver.
+POST {{host}}/patients
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "name": "Test Patient",
+  "whatsappNumber": "92XXXXXXXXXX",
+  "language": "ur"
+}
+
+###
+
+# Add a patient with a bad number (400 with a whatsappNumber error)
+POST {{host}}/patients
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "name": "Test Patient",
+  "whatsappNumber": "0300-123",
+  "language": "ur"
+}
+
+###
+
+# List my patients (200, newest first)
+GET {{host}}/patients
+Authorization: Bearer {{token}}
+
+###
+
+# One of my patients (200). Put an id from the list here.
+# Another caregiver's patient, or an unknown id, gives the same 404.
+GET {{host}}/patients/PASTE_PATIENT_ID
+Authorization: Bearer {{token}}
+
+###
+
+# Patients without a token (401)
+GET {{host}}/patients

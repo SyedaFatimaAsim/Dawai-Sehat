@@ -71,13 +71,16 @@ public class WhatsappTemplateEndpointTests
     [InlineData("92300123456")]
     [InlineData("9230012345678")]
     [InlineData("92abcdefghij")]
+    [InlineData("92۳۳۳۳۳۳۳۳۳۳")] // Urdu-script digits
+    [InlineData("92٣٣٣٣٣٣٣٣٣٣")] // Arabic-Indic digits
+    [InlineData("920000000001\n")]                                                   // trailing newline
     public async Task DoseReminderEndpoint_BadPhoneNumber_Returns400(string phone)
     {
         var sender = new RecordingSender();
         using var factory = CreateFake(sender);
 
         var response = await factory.CreateClient().PostAsync(
-            $"/send-template/dose-reminder?phoneNumber={phone}&patientName=Ammi&medicines=Panadol", null);
+            $"/send-template/dose-reminder?phoneNumber={Uri.EscapeDataString(phone)}&patientName=Ammi&medicines=Panadol", null);
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         sender.Template.Should().BeNull();
