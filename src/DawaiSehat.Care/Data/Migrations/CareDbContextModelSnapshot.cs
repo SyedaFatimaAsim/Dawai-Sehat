@@ -115,6 +115,97 @@ namespace DawaiSehat.Care.Data.Migrations
                     b.ToTable("caregivers", (string)null);
                 });
 
+            modelBuilder.Entity("DawaiSehat.Care.Domain.Medication", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<decimal>("DoseQuantity")
+                        .HasColumnType("numeric(5,2)")
+                        .HasColumnName("dose_quantity");
+
+                    b.Property<DateOnly?>("EndDate")
+                        .HasColumnType("date")
+                        .HasColumnName("end_date");
+
+                    b.Property<string>("Instructions")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("instructions");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("name");
+
+                    b.Property<Guid>("PatientId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("patient_id");
+
+                    b.Property<DateOnly>("StartDate")
+                        .HasColumnType("date")
+                        .HasColumnName("start_date");
+
+                    b.Property<string>("Strength")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("strength");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PatientId")
+                        .HasDatabaseName("ix_medications_patient_id");
+
+                    b.ToTable("medications", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_medications_dose_quantity", "dose_quantity > 0 AND dose_quantity <= 20");
+
+                            t.HasCheckConstraint("ck_medications_end_date", "end_date IS NULL OR end_date >= start_date");
+
+                            t.HasCheckConstraint("ck_medications_instructions", "instructions IN ('before_food', 'after_food', 'any_time')");
+                        });
+                });
+
+            modelBuilder.Entity("DawaiSehat.Care.Domain.MedicationSchedule", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.PrimitiveCollection<short[]>("DaysOfWeek")
+                        .IsRequired()
+                        .HasColumnType("smallint[]")
+                        .HasColumnName("days_of_week");
+
+                    b.Property<Guid>("MedicationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("medication_id");
+
+                    b.Property<TimeOnly>("TimeOfDay")
+                        .HasColumnType("time")
+                        .HasColumnName("time_of_day");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MedicationId", "TimeOfDay")
+                        .IsUnique()
+                        .HasDatabaseName("ux_medication_schedules_medication_time");
+
+                    b.ToTable("medication_schedules", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_medication_schedules_days_of_week", "cardinality(days_of_week) BETWEEN 1 AND 7");
+                        });
+                });
+
             modelBuilder.Entity("DawaiSehat.Care.Domain.Patient", b =>
                 {
                     b.Property<Guid>("Id")
@@ -246,6 +337,24 @@ namespace DawaiSehat.Care.Data.Migrations
                     b.ToTable("caregiver_tokens", (string)null);
                 });
 
+            modelBuilder.Entity("DawaiSehat.Care.Domain.Medication", b =>
+                {
+                    b.HasOne("DawaiSehat.Care.Domain.Patient", null)
+                        .WithMany()
+                        .HasForeignKey("PatientId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("DawaiSehat.Care.Domain.MedicationSchedule", b =>
+                {
+                    b.HasOne("DawaiSehat.Care.Domain.Medication", null)
+                        .WithMany("Schedules")
+                        .HasForeignKey("MedicationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("DawaiSehat.Care.Domain.Patient", b =>
                 {
                     b.HasOne("DawaiSehat.Care.Domain.Caregiver", null)
@@ -280,6 +389,11 @@ namespace DawaiSehat.Care.Data.Migrations
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("DawaiSehat.Care.Domain.Medication", b =>
+                {
+                    b.Navigation("Schedules");
                 });
 #pragma warning restore 612, 618
         }

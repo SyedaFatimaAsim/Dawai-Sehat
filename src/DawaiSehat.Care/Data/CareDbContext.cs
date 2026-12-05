@@ -14,6 +14,8 @@ public class CareDbContext(DbContextOptions<CareDbContext> options)
     : IdentityUserContext<Caregiver, Guid>(options)
 {
     public DbSet<Patient> Patients => Set<Patient>();
+    public DbSet<Medication> Medications => Set<Medication>();
+    public DbSet<MedicationSchedule> MedicationSchedules => Set<MedicationSchedule>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -46,6 +48,45 @@ public class CareDbContext(DbContextOptions<CareDbContext> options)
             e.HasIndex(x => x.WhatsappNumber).IsUnique().HasDatabaseName("ux_patients_whatsapp_number");
             // Every list and lookup filters by caregiver.
             e.HasIndex(x => x.CaregiverId).HasDatabaseName("ix_patients_caregiver_id");
+        });
+        modelBuilder.Entity<Medication>(e =>
+        {
+            // CHECK constraints: the API validates too, but the database is the last wall against bad rows
+            // (a future code path, a manual fix). Column names are the snake_case ones.
+            e.ToTable("medications", t =>
+            {
+                t.HasCheckConstraint("ck_medications_instructions",
+                    $"instructions IN ('{FoodInstruction.BeforeFood}', '{FoodInstruction.AfterFood}', '{FoodInstruction.AnyTime}')");
+                t.HasCheckConstraint("ck_medications_dose_quantity",
+                    $"dose_quantity > 0 AND dose_quantity <= {Medication.MaxDoseQuantity}");
+                t.HasCheckConstraint("ck_medications_end_date", "end_date IS NULL OR end_date >= start_date");
+            });
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Name).HasMaxLength(100).IsRequired();
+            e.Property(x => x.Strength).HasMaxLength(50);
+            e.Property(x => x.DoseQuantity).HasColumnType("numeric(5,2)");
+            e.Property(x => x.Instructions).HasMaxLength(20).IsRequired();
+            e.Property(x => x.StartDate).HasColumnType("date");
+
+            // Restrict: removing a patient must never silently remove their medicines (health data).
+            e.HasOne<Patient>().WithMany().HasForeignKey(x => x.PatientId).OnDelete(DeleteBehavior.Restrict);
+            // Cascade: a schedule means nothing without its medicine, so deleting a medicine deletes its times.
+            e.HasMany(x => x.Schedules).WithOne().HasForeignKey(x => x.MedicationId).OnDelete(DeleteBehavior.Cascade);
+
+            // Every list and ownership lookup filters by patient.
+            e.HasIndex(x => x.PatientId).HasDatabaseName("ix_medications_patient_id");
+        });
+        modelBuilder.Entity<MedicationSchedule>(e =>
+        {
+            e.ToTable("medication_schedules", t =>
+                t.HasCheckConstraint("ck_medication_schedules_days_of_week", "cardinality(days_of_week) BETWEEN 1 AND 7"));
+            e.HasKey(x => x.Id);
+            e.Property(x => x.TimeOfDay).HasColumnType("time");
+            e.Property(x => x.DaysOfWeek).HasColumnType("smallint[]");
+
+            // The same time twice for one medicine would send two reminders at once.
+            e.HasIndex(x => new { x.MedicationId, x.TimeOfDay }).IsUnique()
+                .HasDatabaseName("ux_medication_schedules_medication_time");
         });
         modelBuilder.Entity<IdentityUserClaim<Guid>>().ToTable("caregiver_claims");
         modelBuilder.Entity<IdentityUserLogin<Guid>>().ToTable("caregiver_logins");
