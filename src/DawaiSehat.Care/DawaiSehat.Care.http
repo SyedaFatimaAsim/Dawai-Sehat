@@ -100,3 +100,46 @@ Authorization: Bearer {{token}}
 
 # Patients without a token (401)
 GET {{host}}/patients
+
+###
+
+# Add a medicine to one of my patients (201 with id). Put a patient id from the list here.
+# times: 1 to 10 unique "HH:mm" in the patient's local time. instructions: before_food, after_food or any_time.
+# doseQuantity: more than 0, at most 20. Optional: strength, startDate, endDate (yyyy-MM-dd), daysOfWeek (1 = Monday ... 7 = Sunday).
+POST {{host}}/patients/PASTE_PATIENT_ID/medications
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "name": "Test Medicine",
+  "strength": "500mg",
+  "doseQuantity": 1,
+  "instructions": "after_food",
+  "times": ["08:00", "20:00"]
+}
+
+###
+
+# Add a medicine with a bad dose (400 with a doseQuantity error)
+POST {{host}}/patients/PASTE_PATIENT_ID/medications
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "name": "Test Medicine",
+  "doseQuantity": 0,
+  "instructions": "any_time",
+  "times": ["08:00"]
+}
+
+###
+
+# List a patient's medicines (200, times sorted). Another caregiver's patient gives 404.
+GET {{host}}/patients/PASTE_PATIENT_ID/medications
+Authorization: Bearer {{token}}
+
+###
+
+# Delete a medicine and its times (204). Put a medicine id from the list here.
+DELETE {{host}}/patients/PASTE_PATIENT_ID/medications/PASTE_MEDICINE_ID
+Authorization: Bearer {{token}}

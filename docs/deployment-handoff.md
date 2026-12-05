@@ -57,12 +57,13 @@ Before `UseFake=false` works, all four templates (welcome, dose reminder, missed
 |---|---|
 | Dockerfile | Not yet (Day 11) |
 | Health endpoint | `/health` and `/alive` exist but are **Development only** (ServiceDefaults), same as Reminder |
-| Database | PostgreSQL database `care_db` (same server as `reminder_db`, own database). Tables: `caregivers`, `caregiver_claims`, `caregiver_logins`, `caregiver_tokens` (Identity; the last three stay empty for now), `patients` (unique index on `whatsapp_number`, foreign key to `caregivers`; migration `AddPatients`, run `--migrate`) |
+| Database | PostgreSQL database `care_db` (same server as `reminder_db`, own database). Tables: `caregivers`, `caregiver_claims`, `caregiver_logins`, `caregiver_tokens` (Identity; the last three stay empty for now), `patients` (unique index on `whatsapp_number`, foreign key to `caregivers`; migration `AddPatients`), `medications` and `medication_schedules` (migration `AddMedications`; schedule times are local wall-clock `time` in the patient's time zone, `days_of_week` is `smallint[]`). Run `--migrate` |
 | Time zones | Patients are stored with IANA ids (`Asia/Karachi`; Windows ids are rejected). **The Docker image must include `tzdata`** (Linux): without it `Asia/Karachi` cannot be resolved and Care refuses to start with a message naming the zone. Alpine images need `apk add tzdata`; Debian slim images need the `tzdata` package |
+| Medicines: do NOT deploy alone | Deleting (or adding) a medicine does **not** notify the Reminder service yet: no outbox or Kafka event exists until the Kafka PR (test CA-49). Reminders would keep going for deleted medicines. The medicines PR must be deployed together with, or after, the Kafka/outbox PR. Medicines also have database CHECK constraints (`ck_medications_*`, `ck_medication_schedules_days_of_week`); no date-horizon limits and no soft delete yet |
 | Npgsql error detail | **Never enable `Include Error Detail`** in the connection string: it puts row values (patient phone numbers) into exception messages and logs |
 | Logging | `Microsoft.EntityFrameworkCore.Update` is set to `Critical` in `appsettings.json` so expected 409 (duplicate number) is not logged as an error. Keep it when you override logging settings |
 | Kafka / Redis | Not used yet |
-| Endpoints | `POST /auth/signup`, `POST /auth/login`, `GET /me`, `POST /patients`, `GET /patients`, `GET /patients/{id}` (all except signup and login need a Bearer token; no new settings). Medicines and schedules come in the next Care PR |
+| Endpoints | `POST /auth/signup`, `POST /auth/login`, `GET /me`, `POST /patients`, `GET /patients`, `GET /patients/{id}`, `POST /patients/{id}/medications`, `GET /patients/{id}/medications`, `DELETE /patients/{id}/medications/{medId}` (all except signup and login need a Bearer token; no new settings). No new environment variables, secrets, Kafka topics or Redis use |
 
 ### Settings and secrets
 

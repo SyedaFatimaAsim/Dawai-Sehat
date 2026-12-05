@@ -1,6 +1,7 @@
 using DawaiSehat.Care.Data;
 using DawaiSehat.Care.Domain;
 using DawaiSehat.Care.Features.Auth;
+using DawaiSehat.Care.Features.Medications;
 using DawaiSehat.Care.Features.Patients;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
@@ -93,6 +94,7 @@ app.UseAuthorization();
 app.MapGet("/", () => "Dawai Sehat Care is running");
 app.MapAuth();
 app.MapPatients();
+app.MapMedications();
 
 var hasDatabase = !string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("care-db"));
 var migrateOnly = args.Contains("--migrate");
