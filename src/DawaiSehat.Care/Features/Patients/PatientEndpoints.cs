@@ -1,6 +1,8 @@
 using System.Security.Claims;
 using DawaiSehat.Care.Data;
+using DawaiSehat.Care.Data.Outbox;
 using DawaiSehat.Care.Domain;
+using DawaiSehat.Contracts;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
@@ -50,6 +52,10 @@ public static class PatientEndpoints
             CreatedAt = clock.GetUtcNow(),
         };
         db.Patients.Add(patient);
+        // The event is saved in the same SaveChangesAsync (one transaction): no patient without its event, no event without its patient.
+        OutboxWriter.Add(db, new PatientRegistered(
+            Guid.NewGuid(), patient.CreatedAt, patient.Id, patient.Name, patient.WhatsappNumber,
+            patient.Language, patient.TimeZone, patient.IsActive));
 
         try
         {
