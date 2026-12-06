@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using DawaiSehat.Care.Data.Outbox;
 using DawaiSehat.Care.Domain;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
@@ -16,6 +17,7 @@ public class CareDbContext(DbContextOptions<CareDbContext> options)
     public DbSet<Patient> Patients => Set<Patient>();
     public DbSet<Medication> Medications => Set<Medication>();
     public DbSet<MedicationSchedule> MedicationSchedules => Set<MedicationSchedule>();
+    public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -87,6 +89,18 @@ public class CareDbContext(DbContextOptions<CareDbContext> options)
             // The same time twice for one medicine would send two reminders at once.
             e.HasIndex(x => new { x.MedicationId, x.TimeOfDay }).IsUnique()
                 .HasDatabaseName("ux_medication_schedules_medication_time");
+        });
+        modelBuilder.Entity<OutboxMessage>(e =>
+        {
+            e.ToTable("outbox_messages");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Topic).HasMaxLength(100).IsRequired();
+            e.Property(x => x.Key).HasMaxLength(100).IsRequired();
+            e.Property(x => x.Type).HasMaxLength(100).IsRequired();
+            e.Property(x => x.Payload).HasColumnType("jsonb").IsRequired();
+
+            // The publisher only looks for unsent rows, oldest first. A partial index keeps it small: sent rows are not in it.
+            e.HasIndex(x => x.CreatedAt).HasFilter("sent_at IS NULL").HasDatabaseName("ix_outbox_messages_unsent");
         });
         modelBuilder.Entity<IdentityUserClaim<Guid>>().ToTable("caregiver_claims");
         modelBuilder.Entity<IdentityUserLogin<Guid>>().ToTable("caregiver_logins");

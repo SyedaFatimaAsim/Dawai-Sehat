@@ -1,4 +1,5 @@
 using DawaiSehat.Care.Data;
+using DawaiSehat.Care.Data.Outbox;
 using DawaiSehat.Care.Domain;
 using DawaiSehat.Care.Features.Auth;
 using DawaiSehat.Care.Features.Medications;
@@ -78,6 +79,9 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
     });
 builder.Services.AddAuthorization();
 
+// The outbox publisher sends saved events to Kafka. Without ConnectionStrings:kafka it stays off and the app still runs.
+var publisherOn = builder.Services.AddOutboxPublisher(builder.Configuration);
+
 var app = builder.Build();
 
 if (app.Environment.IsDevelopment())
@@ -102,6 +106,11 @@ var migrateOnly = args.Contains("--migrate");
 // --migrate is a one-shot deployment step. Without a database it must fail loudly, never fall through
 // to starting the web server (a deploy script would hang waiting for it to exit).
 DatabaseStartup.EnsureConnectionString(hasDatabase, migrateOnly, app.Environment.IsDevelopment());
+
+if (!publisherOn)
+{
+    app.Logger.LogWarning("ConnectionStrings:kafka is not set: events stay in the outbox and are NOT sent to Kafka. Run through the AppHost.");
+}
 
 if (!hasDatabase)
 {
