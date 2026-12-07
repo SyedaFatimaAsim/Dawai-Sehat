@@ -7,8 +7,15 @@ public class ReminderDbContext(DbContextOptions<ReminderDbContext> options) : Db
 {
     public DbSet<InboundMessageRow> InboundMessages => Set<InboundMessageRow>();
 
+    public DbSet<PatientRow> Patients => Set<PatientRow>();
+    public DbSet<PatientScheduleRow> PatientSchedules => Set<PatientScheduleRow>();
+    public DbSet<ScheduleVersionRow> ScheduleVersions => Set<ScheduleVersionRow>();
+    public DbSet<ProcessedEventRow> ProcessedEvents => Set<ProcessedEventRow>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        ConfigureSyncTables(modelBuilder);
+
         // snake_case names, as the architecture asks. Written out by hand: the table is small.
         modelBuilder.Entity<InboundMessageRow>(e =>
         {
@@ -26,6 +33,58 @@ public class ReminderDbContext(DbContextOptions<ReminderDbContext> options) : Db
 
             // The second wall against duplicate webhook deliveries (architecture.md section 7).
             e.HasIndex(x => x.WhatsappMessageId).IsUnique().HasDatabaseName("ux_inbound_messages_whatsapp_message_id");
+        });
+    }
+
+    private static void ConfigureSyncTables(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<PatientRow>(e =>
+        {
+            e.ToTable("patients");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).HasColumnName("id").ValueGeneratedNever();
+            e.Property(x => x.Name).HasColumnName("name").HasMaxLength(FieldLimits.PatientName).IsRequired();
+            e.Property(x => x.WhatsappNumber).HasColumnName("whatsapp_number").HasMaxLength(FieldLimits.WhatsappNumber).IsRequired();
+            e.Property(x => x.Language).HasColumnName("language").HasMaxLength(FieldLimits.Language).IsRequired();
+            e.Property(x => x.TimeZone).HasColumnName("time_zone").HasMaxLength(FieldLimits.TimeZone).IsRequired();
+            e.Property(x => x.IsActive).HasColumnName("is_active");
+            e.Property(x => x.AppliedAt).HasColumnName("applied_at");
+        });
+
+        modelBuilder.Entity<PatientScheduleRow>(e =>
+        {
+            e.ToTable("patient_schedules");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).HasColumnName("id").ValueGeneratedNever();
+            e.Property(x => x.PatientId).HasColumnName("patient_id");
+            e.Property(x => x.MedicationId).HasColumnName("medication_id");
+            e.Property(x => x.MedicationName).HasColumnName("medication_name").HasMaxLength(FieldLimits.MedicationName).IsRequired();
+            e.Property(x => x.Strength).HasColumnName("strength").HasMaxLength(FieldLimits.Strength);
+            e.Property(x => x.DoseQuantity).HasColumnName("dose_quantity");
+            e.Property(x => x.Instructions).HasColumnName("instructions").HasMaxLength(FieldLimits.Instructions).IsRequired();
+            e.Property(x => x.StartDate).HasColumnName("start_date");
+            e.Property(x => x.EndDate).HasColumnName("end_date");
+            e.Property(x => x.TimeOfDay).HasColumnName("time_of_day");
+            e.Property(x => x.DaysOfWeek).HasColumnName("days_of_week").HasColumnType("smallint[]");
+
+            // The handler always works per patient (delete the old rows, insert the new ones), and so will the scheduler.
+            e.HasIndex(x => x.PatientId).HasDatabaseName("ix_patient_schedules_patient_id");
+        });
+
+        modelBuilder.Entity<ScheduleVersionRow>(e =>
+        {
+            e.ToTable("schedule_versions");
+            e.HasKey(x => x.PatientId);
+            e.Property(x => x.PatientId).HasColumnName("patient_id").ValueGeneratedNever();
+            e.Property(x => x.AppliedAt).HasColumnName("applied_at");
+        });
+
+        modelBuilder.Entity<ProcessedEventRow>(e =>
+        {
+            e.ToTable("processed_events");
+            e.HasKey(x => x.EventId);
+            e.Property(x => x.EventId).HasColumnName("event_id").ValueGeneratedNever();
+            e.Property(x => x.ProcessedAt).HasColumnName("processed_at");
         });
     }
 }

@@ -18,7 +18,7 @@ var kafka = builder.AddKafka("kafka");
 // WaitFor starts the service only after the database is ready.
 builder.AddDotnetProject("reminder", "../DawaiSehat.Reminder/DawaiSehat.Reminder.csproj")
     .WithReference(reminderDb)
-    .WithReference(kafka) // not used by Reminder yet: the next task adds its Kafka reader
+    .WithReference(kafka) // Reminder reads the Care topics (schedule sync)
     .WaitFor(reminderDb)
     .WaitFor(kafka);
 
