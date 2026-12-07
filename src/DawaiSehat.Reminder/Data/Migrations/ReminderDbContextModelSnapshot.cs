@@ -22,6 +22,56 @@ namespace DawaiSehat.Reminder.Data.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("DawaiSehat.Reminder.Data.DoseEventRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<DateTimeOffset?>("LastSentAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("last_sent_at");
+
+                    b.Property<string>("Medicines")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("medicines");
+
+                    b.Property<Guid>("PatientId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("patient_id");
+
+                    b.Property<int>("RemindersSent")
+                        .HasColumnType("integer")
+                        .HasColumnName("reminders_sent");
+
+                    b.Property<DateTimeOffset>("ScheduledAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("scheduled_at");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("status");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ScheduledAt")
+                        .HasDatabaseName("ix_dose_events_pending_scheduled_at")
+                        .HasFilter("status = 'Pending'");
+
+                    b.HasIndex("PatientId", "ScheduledAt")
+                        .IsUnique()
+                        .HasDatabaseName("ux_dose_events_patient_id_scheduled_at");
+
+                    b.ToTable("dose_events", (string)null);
+                });
+
             modelBuilder.Entity("DawaiSehat.Reminder.Data.InboundMessageRow", b =>
                 {
                     b.Property<Guid>("Id")
@@ -97,6 +147,10 @@ namespace DawaiSehat.Reminder.Data.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)")
                         .HasColumnName("name");
+
+                    b.Property<DateTimeOffset?>("OptedOutAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("opted_out_at");
 
                     b.Property<string>("TimeZone")
                         .IsRequired()
