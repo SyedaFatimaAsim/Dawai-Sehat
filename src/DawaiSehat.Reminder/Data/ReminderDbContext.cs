@@ -11,10 +11,12 @@ public class ReminderDbContext(DbContextOptions<ReminderDbContext> options) : Db
     public DbSet<PatientScheduleRow> PatientSchedules => Set<PatientScheduleRow>();
     public DbSet<ScheduleVersionRow> ScheduleVersions => Set<ScheduleVersionRow>();
     public DbSet<ProcessedEventRow> ProcessedEvents => Set<ProcessedEventRow>();
+    public DbSet<DoseEventRow> DoseEvents => Set<DoseEventRow>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         ConfigureSyncTables(modelBuilder);
+        ConfigureDoseEvents(modelBuilder);
 
         // snake_case names, as the architecture asks. Written out by hand: the table is small.
         modelBuilder.Entity<InboundMessageRow>(e =>
@@ -48,6 +50,7 @@ public class ReminderDbContext(DbContextOptions<ReminderDbContext> options) : Db
             e.Property(x => x.Language).HasColumnName("language").HasMaxLength(FieldLimits.Language).IsRequired();
             e.Property(x => x.TimeZone).HasColumnName("time_zone").HasMaxLength(FieldLimits.TimeZone).IsRequired();
             e.Property(x => x.IsActive).HasColumnName("is_active");
+            e.Property(x => x.OptedOutAt).HasColumnName("opted_out_at");
             e.Property(x => x.AppliedAt).HasColumnName("applied_at");
         });
 
@@ -85,6 +88,29 @@ public class ReminderDbContext(DbContextOptions<ReminderDbContext> options) : Db
             e.HasKey(x => x.EventId);
             e.Property(x => x.EventId).HasColumnName("event_id").ValueGeneratedNever();
             e.Property(x => x.ProcessedAt).HasColumnName("processed_at");
+        });
+    }
+
+    private static void ConfigureDoseEvents(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<DoseEventRow>(e =>
+        {
+            e.ToTable("dose_events");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).HasColumnName("id").ValueGeneratedNever();
+            e.Property(x => x.PatientId).HasColumnName("patient_id");
+            e.Property(x => x.ScheduledAt).HasColumnName("scheduled_at");
+            e.Property(x => x.Medicines).HasColumnName("medicines").IsRequired();
+            e.Property(x => x.Status).HasColumnName("status").HasMaxLength(16).IsRequired();
+            e.Property(x => x.RemindersSent).HasColumnName("reminders_sent");
+            e.Property(x => x.LastSentAt).HasColumnName("last_sent_at");
+            e.Property(x => x.CreatedAt).HasColumnName("created_at");
+
+            // One dose per patient and time (architecture.md section 7): the guard against double doses.
+            e.HasIndex(x => new { x.PatientId, x.ScheduledAt }).IsUnique().HasDatabaseName("ux_dose_events_patient_id_scheduled_at");
+
+            // For the "what is still pending?" queries: only Pending rows are in this index, so it stays small.
+            e.HasIndex(x => x.ScheduledAt).HasDatabaseName("ix_dose_events_pending_scheduled_at").HasFilter("status = 'Pending'");
         });
     }
 }

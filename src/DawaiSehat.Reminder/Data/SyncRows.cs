@@ -15,6 +15,12 @@ public class PatientRow
     public string TimeZone { get; set; } = "";
     public bool IsActive { get; set; }
 
+    /// <summary>
+    /// Set when the patient replied STOP. The scheduler skips the patient from then on. Only Reminder owns this value:
+    /// patient events from Care never touch it. (The STOP reply itself is wired in a later pull request.)
+    /// </summary>
+    public DateTimeOffset? OptedOutAt { get; set; }
+
     /// <summary>OccurredAt of the newest patient event applied. An older event arriving later is ignored.</summary>
     public DateTimeOffset AppliedAt { get; set; }
 }

@@ -1,5 +1,6 @@
 using DawaiSehat.Reminder.Data;
 using DawaiSehat.Reminder.Features.ReceiveReplies;
+using DawaiSehat.Reminder.Features.SendReminders;
 using DawaiSehat.Reminder.Features.SyncSchedules;
 using DawaiSehat.Reminder.Messaging;
 using DawaiSehat.Reminder.Messaging.Interfaces;
@@ -32,6 +33,8 @@ builder.Services.AddDbContext<ReminderDbContext>((sp, options) =>
         ?? throw new InvalidOperationException("ConnectionStrings:reminder-db is not set. Run through the AppHost, or use dotnet user-secrets.")));
 builder.Services.AddScoped<IInboundMessageStore, PostgresInboundMessageStore>();
 var scheduleSyncOn = builder.Services.AddScheduleSync(builder.Configuration);
+// The dose reminder job (off without a database).
+builder.Services.AddReminderScheduler(builder.Configuration);
 
 var useFake = builder.Configuration.GetValue("WhatsApp:UseFake", true);
 
