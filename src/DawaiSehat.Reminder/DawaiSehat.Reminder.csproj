@@ -8,6 +8,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Confluent.Kafka" Version="2.16.0" />
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.13" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.4">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
@@ -18,6 +19,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\DawaiSehat.ServiceDefaults\DawaiSehat.ServiceDefaults.csproj" />
+    <ProjectReference Include="..\DawaiSehat.Contracts\DawaiSehat.Contracts.csproj" />
   </ItemGroup>
 
 </Project>

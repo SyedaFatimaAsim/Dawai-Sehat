@@ -1,5 +1,6 @@
 using DawaiSehat.Reminder.Data;
 using DawaiSehat.Reminder.Features.ReceiveReplies;
+using DawaiSehat.Reminder.Features.SyncSchedules;
 using DawaiSehat.Reminder.Messaging;
 using DawaiSehat.Reminder.Messaging.Interfaces;
 using DawaiSehat.Reminder.Messaging.Senders;
@@ -30,6 +31,7 @@ builder.Services.AddDbContext<ReminderDbContext>((sp, options) =>
     options.UseNpgsql(sp.GetRequiredService<IConfiguration>().GetConnectionString("reminder-db")
         ?? throw new InvalidOperationException("ConnectionStrings:reminder-db is not set. Run through the AppHost, or use dotnet user-secrets.")));
 builder.Services.AddScoped<IInboundMessageStore, PostgresInboundMessageStore>();
+var scheduleSyncOn = builder.Services.AddScheduleSync(builder.Configuration);
 
 var useFake = builder.Configuration.GetValue("WhatsApp:UseFake", true);
 
@@ -110,6 +112,11 @@ if (!hasDatabase && (migrateOnly || !app.Environment.IsDevelopment()))
 if (!hasDatabase)
 {
     app.Logger.LogWarning("ConnectionStrings:reminder-db is not set: saving webhook messages will fail. Run through the AppHost.");
+}
+
+if (!scheduleSyncOn)
+{
+    app.Logger.LogWarning("ConnectionStrings:kafka is not set: schedule changes from Care are NOT received. Run through the AppHost.");
 }
 
 // Migrations: `dotnet run -- --migrate` applies them and exits (the separate deployment step).
