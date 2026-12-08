@@ -1,0 +1,21 @@
+# Build output and tooling
+**/bin/
+**/obj/
+.git/
+.gitignore
+.vs/
+.claude/
+.idea/
+# Local settings and secrets: never in an image
+**/*.user
+**/*.env.json.user
+**/http-client.env.json*
+**/secrets.json
+**/.env
+**/.env.*
+# Not needed to build the services
+tests/
+docs/
+web/
+**/node_modules/
+DawaiSehat.Api/

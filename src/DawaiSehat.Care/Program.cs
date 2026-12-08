@@ -35,6 +35,9 @@ builder.Host.ConfigureServices((context, _) =>
 builder.Services.AddSingleton<IValidateOptions<JwtOptions>, JwtOptionsValidator>(); // the rules, with a clear message
 builder.Services.AddSingleton<JwtTokenFactory>();
 
+// Readiness probe (/health/ready): checks the database connection only.
+builder.Services.AddHealthChecks().AddCheck<DatabaseReadinessCheck>("database", tags: [Microsoft.Extensions.Hosting.Extensions.ReadyTag]);
+
 // Each service has its own database (care_db). Aspire injects ConnectionStrings:care-db;
 // without Aspire, set it with dotnet user-secrets (it contains a password).
 builder.Services.AddDbContext<CareDbContext>((sp, options) =>
@@ -89,7 +92,7 @@ if (app.Environment.IsDevelopment())
     app.MapOpenApi();
 }
 
-app.MapDefaultEndpoints(); // /health and /alive (Development only, see ServiceDefaults)
+app.MapDefaultEndpoints(); // /health/live and /health/ready always; /health and /alive in Development (see ServiceDefaults)
 
 app.UseHttpsRedirection();
 app.UseAuthentication();
