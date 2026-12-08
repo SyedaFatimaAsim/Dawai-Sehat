@@ -22,6 +22,11 @@ public static class Extensions
 {
     private const string HealthEndpointPath = "/health";
     private const string AlivenessEndpointPath = "/alive";
+    private const string LiveProbePath = "/health/live";
+    private const string ReadyProbePath = "/health/ready";
+
+    /// <summary>Tag for checks that must pass before the service may receive traffic (the database check).</summary>
+    public const string ReadyTag = "ready";
 
     public static TBuilder AddServiceDefaults<TBuilder>(this TBuilder builder) where TBuilder : IHostApplicationBuilder
     {
@@ -114,8 +119,20 @@ public static class Extensions
 
     public static WebApplication MapDefaultEndpoints(this WebApplication app)
     {
-        // Adding health checks endpoints to applications in non-development environments has security implications.
-        // See https://aka.ms/aspire/healthchecks for details before enabling these endpoints in non-development environments.
+        // Production probes, always on. They return only the words Healthy / Unhealthy (the default writer),
+        // never check names, exception messages or connection details.
+        // /health/live: is the process running? No dependency is checked, so a database outage does not restart the container.
+        app.MapHealthChecks(LiveProbePath, new HealthCheckOptions
+        {
+            Predicate = r => r.Tags.Contains("live")
+        });
+        // /health/ready: can the service do its work? Runs the checks tagged "ready" (each service adds its database check).
+        app.MapHealthChecks(ReadyProbePath, new HealthCheckOptions
+        {
+            Predicate = r => r.Tags.Contains(ReadyTag)
+        });
+
+        // /health and /alive stay Development only (Aspire uses them locally).
         if (app.Environment.IsDevelopment())
         {
             // All health checks must pass for app to be considered ready to accept traffic after starting
