@@ -26,7 +26,9 @@ public sealed class PostgresFixture : IAsyncLifetime
         await using var command = new NpgsqlCommand($"CREATE DATABASE {name}", connection);
         await command.ExecuteNonQueryAsync();
 
-        return new NpgsqlConnectionStringBuilder(_container.GetConnectionString()) { Database = name }.ConnectionString;
+        // Pooling off: every test has its own database, so a pool per database would keep idle connections open
+        // until PostgreSQL says "too many clients".
+        return new NpgsqlConnectionStringBuilder(_container.GetConnectionString()) { Database = name, Pooling = false }.ConnectionString;
     }
 
     /// <summary>Creates a database with all migrations applied, the same way a real deployment does.</summary>

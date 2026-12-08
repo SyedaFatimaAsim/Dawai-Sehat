@@ -1,0 +1,213 @@
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
+using DawaiSehat.Reminder.Data;
+using DawaiSehat.Reminder.Domain;
+using DawaiSehat.Reminder.Features.ReceiveReplies;
+using DawaiSehat.Reminder.Messaging.Interfaces;
+using Microsoft.EntityFrameworkCore;
+
+namespace DawaiSehat.Reminder.Features.HandleReplies;
+
+/// <summary>
+/// Connects a patient's text reply to the dose it answers, and handles STOP.
+///
+/// Rules in plain words:
+/// - Unknown sender: nothing happens.
+/// - SAFETY FIRST: a reply that reads as unwell ALWAYS gets the fixed safety message. It does not depend on a pending
+///   dose, the dose status, an opt-out, IsActive or how old the message is. Marking the dose Unwell is best effort
+///   (only for an active, not opted-out patient); if that update fails, the error type is logged and the message is still sent.
+///   The send is tried twice before giving up.
+/// - STOP is checked on the whole message only ("stop", any case, spaces, surrounding punctuation or emoji are ok).
+///   Only an active patient can opt out. It sets opted_out_at once, sends a fixed confirmation (also tried twice)
+///   and does nothing else. STOP twice is fine: the date is kept, the confirmation is sent again.
+/// - Every other intent: ignored for an inactive or opted-out patient (no change, no answer).
+/// - Time: "at" is Meta's SentAt (or now when missing; never more than 1 minute in the future). The reply belongs to
+///   the newest Pending dose due in the 2 hours before "at". A non-unwell reply older than 10 minutes (a late redelivery)
+///   changes nothing and gets no answer.
+/// - The dose update is "UPDATE ... WHERE status = 'Pending'", so two parallel replies change the dose once, and only
+///   the reply that really changed it gets an answer.
+/// - Later and NotTaken keep the dose Pending (the patient can still say "le li" afterwards); only the intent is stored.
+/// - If sending a normal answer fails after the update, the status stays changed and the exception goes to the caller,
+///   which logs it. No second attempt there: a missing thank-you is better than a repeated message.
+/// - Logs only patient id, dose id and error type. Never numbers, names or message text.
+/// </summary>
+public class ReplyHandler(
+    ReminderDbContext db,
+    IWhatsappSender sender,
+    TimeProvider clock,
+    ILogger<ReplyHandler> logger) : IReplyHandler
+{
+    /// <summary>A reply counts for a dose that was due at most this long before the reply was sent.</summary>
+    public static readonly TimeSpan ReplyWindow = TimeSpan.FromHours(2);
+
+    /// <summary>A non-unwell reply sent longer ago than this is a stale redelivery and is ignored.</summary>
+    public static readonly TimeSpan MaxReplyAge = TimeSpan.FromMinutes(10);
+
+    /// <summary>Meta's clock may be a little ahead of ours; more than this is not believed.</summary>
+    public static readonly TimeSpan MaxClockSkew = TimeSpan.FromMinutes(1);
+
+    // The whole message must be one of these (after trim, lower-case, spaces collapsed).
+    // Only English "stop": the welcome message promises exactly this word. Urdu words can be added after review.
+    private static readonly string[] StopWords = ["stop"];
+
+    public async Task HandleAsync(InboundMessage message, CancellationToken cancellationToken)
+    {
+        if (message.Type != InboundMessageType.Text || string.IsNullOrWhiteSpace(message.Body)) return;
+
+        // No IsActive filter: an unwell patient must be answered even if the account is inactive.
+        var patient = await db.Patients.AsNoTracking()
+            .Where(p => p.WhatsappNumber == message.From)
+            .OrderByDescending(p => p.IsActive)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (patient is null) return;
+
+        var now = clock.GetUtcNow().ToUniversalTime();
+        var at = ReplyTime(message.SentAt, now);
+
+        if (patient.IsActive && IsStop(message.Body))
+        {
+            await OptOutAsync(patient, now, cancellationToken);
+            return;
+        }
+
+        var intent = ReplyParser.Parse(message.Body);
+        var canChangeDoses = patient.IsActive && patient.OptedOutAt is null;
+
+        if (intent == ReplyIntent.Unwell)
+        {
+            if (canChangeDoses) await TryMarkUnwellAsync(patient.Id, at, cancellationToken);
+            await SendTwiceAsync(patient, ReplyTexts.Unwell, cancellationToken);
+            return;
+        }
+
+        if (!canChangeDoses) return;
+        if (now - at > MaxReplyAge) return; // stale redelivery: do not touch a newer dose
+
+        var doseId = await FindDoseAsync(patient.Id, at, cancellationToken);
+        if (doseId is null) return;
+
+        var answer = await ApplyAsync(doseId.Value, intent, at, cancellationToken);
+        if (answer is not null)
+        {
+            await sender.SendMessageAsync(patient.WhatsappNumber, answer);
+            logger.LogInformation("Reply handled: patient {PatientId}, dose {DoseId}, intent {Intent}", patient.Id, doseId, intent);
+        }
+    }
+
+    private static DateTimeOffset ReplyTime(DateTimeOffset? sentAt, DateTimeOffset now)
+    {
+        var at = sentAt?.ToUniversalTime() ?? now;
+        return at - now > MaxClockSkew ? now : at;
+    }
+
+    private static bool IsStop(string body)
+    {
+        var normalized = Regex.Replace(TrimEdges(body), @"\s+", " ").ToLowerInvariant();
+        return StopWords.Contains(normalized);
+    }
+
+    // Removes punctuation, symbols (emoji too) and whitespace at the start and end only: "Stop.", "STOP!", "stop 🙏".
+    // Works on runes, because an emoji is two chars.
+    private static string TrimEdges(string text)
+    {
+        var runes = text.EnumerateRunes().ToList();
+        var start = 0;
+        var end = runes.Count;
+        while (start < end && IsEdgeNoise(runes[start])) start++;
+        while (end > start && IsEdgeNoise(runes[end - 1])) end--;
+        return string.Concat(runes.Skip(start).Take(end - start));
+    }
+
+    private static bool IsEdgeNoise(Rune rune) =>
+        Rune.IsPunctuation(rune) || Rune.IsSymbol(rune) || Rune.IsWhiteSpace(rune)
+        || Rune.GetUnicodeCategory(rune) is UnicodeCategory.NonSpacingMark or UnicodeCategory.Format;
+
+    private async Task OptOutAsync(PatientRow patient, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        // Only when still null: the first STOP date is kept.
+        await db.Patients.Where(p => p.Id == patient.Id && p.OptedOutAt == null)
+            .ExecuteUpdateAsync(set => set.SetProperty(p => p.OptedOutAt, now), cancellationToken);
+        await SendTwiceAsync(patient, ReplyTexts.StopConfirmation, cancellationToken);
+        logger.LogInformation("Patient {PatientId} opted out", patient.Id);
+    }
+
+    // For safety texts and STOP: one more try if the first send fails. If the second fails too, the exception goes
+    // to the caller (which logs the type). Only the error type is logged here.
+    private async Task SendTwiceAsync(PatientRow patient, string text, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await sender.SendMessageAsync(patient.WhatsappNumber, text);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogError("Send failed, trying once more: patient {PatientId}, {ErrorType}", patient.Id, ex.GetType().Name);
+            await sender.SendMessageAsync(patient.WhatsappNumber, text);
+        }
+    }
+
+    // Best effort: the safety message must go out even when the database update fails.
+    private async Task TryMarkUnwellAsync(Guid patientId, DateTimeOffset at, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var doseId = await FindDoseAsync(patientId, at, cancellationToken);
+            if (doseId is not null)
+                await ChangeStatusAsync(doseId.Value, DoseStatus.Unwell, nameof(ReplyIntent.Unwell), at, "", cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogError("Marking dose unwell failed: patient {PatientId}, {ErrorType}", patientId, ex.GetType().Name);
+        }
+    }
+
+    private async Task<Guid?> FindDoseAsync(Guid patientId, DateTimeOffset at, CancellationToken cancellationToken)
+    {
+        var earliest = at - ReplyWindow;
+        return await db.DoseEvents.AsNoTracking()
+            .Where(d => d.PatientId == patientId && d.Status == DoseStatus.Pending
+                        && d.ScheduledAt <= at && d.ScheduledAt >= earliest)
+            .OrderByDescending(d => d.ScheduledAt)
+            .Select(d => (Guid?)d.Id)
+            .FirstOrDefaultAsync(cancellationToken);
+    }
+
+    /// <summary>Updates the dose and returns the text to send, or null when nothing must be sent (another reply already won).</summary>
+    private async Task<string?> ApplyAsync(Guid doseId, ReplyIntent intent, DateTimeOffset at, CancellationToken cancellationToken)
+    {
+        var intentName = intent.ToString();
+        switch (intent)
+        {
+            case ReplyIntent.Taken:
+                return await ChangeStatusAsync(doseId, DoseStatus.Taken, intentName, at, ReplyTexts.Taken, cancellationToken);
+            case ReplyIntent.Later:
+                return await KeepPendingAsync(doseId, intentName, at, ReplyTexts.Later, cancellationToken);
+            case ReplyIntent.NotTaken:
+                return await KeepPendingAsync(doseId, intentName, at, ReplyTexts.NotTaken, cancellationToken);
+            default:
+                return ReplyTexts.Unknown; // not understood: ask, change nothing
+        }
+    }
+
+    private async Task<string?> ChangeStatusAsync(Guid doseId, string status, string intentName, DateTimeOffset at,
+        string answer, CancellationToken cancellationToken)
+    {
+        var changed = await db.DoseEvents.Where(d => d.Id == doseId && d.Status == DoseStatus.Pending)
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(d => d.Status, status)
+                .SetProperty(d => d.RespondedAt, at)
+                .SetProperty(d => d.ResponseIntent, intentName), cancellationToken);
+        return changed == 1 ? answer : null;
+    }
+
+    private async Task<string?> KeepPendingAsync(Guid doseId, string intentName, DateTimeOffset at,
+        string answer, CancellationToken cancellationToken)
+    {
+        var changed = await db.DoseEvents.Where(d => d.Id == doseId && d.Status == DoseStatus.Pending)
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(d => d.RespondedAt, at)
+                .SetProperty(d => d.ResponseIntent, intentName), cancellationToken);
+        return changed == 1 ? answer : null;
+    }
+}

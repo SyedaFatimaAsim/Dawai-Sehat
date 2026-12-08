@@ -21,6 +21,12 @@ public class DoseEventRow
     public int RemindersSent { get; set; }
     public DateTimeOffset? LastSentAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
+
+    /// <summary>When the patient's last reply that counted for this dose arrived (UTC). Null = no reply yet.</summary>
+    public DateTimeOffset? RespondedAt { get; set; }
+
+    /// <summary>The <c>ReplyIntent</c> name of that reply, for example "Taken" or "Later". Null = no reply yet.</summary>
+    public string? ResponseIntent { get; set; }
 }
 
 /// <summary>Stored as text. Only Pending is used so far; the others are filled when replies and missed doses are built.</summary>

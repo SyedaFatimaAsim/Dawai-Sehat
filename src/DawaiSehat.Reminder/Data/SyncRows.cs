@@ -17,7 +17,7 @@ public class PatientRow
 
     /// <summary>
     /// Set when the patient replied STOP. The scheduler skips the patient from then on. Only Reminder owns this value:
-    /// patient events from Care never touch it. (The STOP reply itself is wired in a later pull request.)
+    /// patient events from Care never touch it. (Set by Features/HandleReplies when the patient writes STOP.)
     /// </summary>
     public DateTimeOffset? OptedOutAt { get; set; }
 

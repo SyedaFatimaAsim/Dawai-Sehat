@@ -5,8 +5,8 @@ internal static class MetaPayloads
 {
     public const string Sender = "920000000001";
 
-    public static string Text(string id, string body, string from = Sender) =>
-        Wrap($$"""{ "from": "{{from}}", "id": "{{id}}", "timestamp": "1700000000", "type": "text", "text": { "body": "{{body}}" } }""");
+    public static string Text(string id, string body, string from = Sender, long timestamp = 1700000000) =>
+        Wrap($$"""{ "from": "{{from}}", "id": "{{id}}", "timestamp": "{{timestamp}}", "type": "text", "text": { "body": "{{body}}" } }""");
 
     public static string Audio(string id, string mediaId, string from = Sender) =>
         Wrap($$"""{ "from": "{{from}}", "id": "{{id}}", "timestamp": "1700000000", "type": "audio", "audio": { "id": "{{mediaId}}", "mime_type": "audio/ogg; codecs=opus" } }""");
