@@ -1,0 +1,657 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Text;
+using DawaiSehat.Reminder.Data;
+using DawaiSehat.Reminder.Features.HandleReplies;
+using DawaiSehat.Reminder.Features.ReceiveReplies;
+using DawaiSehat.Reminder.Features.SendReminders;
+using DawaiSehat.Reminder.Messaging;
+using DawaiSehat.Reminder.Messaging.Interfaces;
+using DawaiSehat.Reminder.Tests.Integration;
+using DawaiSehat.Reminder.Tests.Webhook;
+using FluentAssertions;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using static DawaiSehat.Reminder.Tests.SyncSchedules.Events;
+
+namespace DawaiSehat.Reminder.Tests.HandleReplies;
+
+// Test plan: RM-33 to RM-46. The whole path: signed POST /webhook -> real PostgreSQL (Docker must be running)
+// -> reply handler -> dose row. Fixed clock and a recording sender: no real WhatsApp, no real waiting.
+[Collection("postgres")]
+[Trait("Category", "Integration")]
+public class ReplyFlowTests(PostgresFixture postgres) : IAsyncLifetime
+{
+    private const string AppSecret = "test-app-secret";
+    private const string Number = MetaPayloads.Sender; // 920000000001, a placeholder
+
+    // 10:30 in Karachi on Monday 7 Dec 2026. The 10:00 dose (05:00 UTC) is 30 minutes old.
+    private static readonly DateTimeOffset Now = new(2026, 12, 7, 5, 30, 0, TimeSpan.Zero);
+
+    private readonly FixedClock _clock = new(Now);
+    private readonly RecordingSender _sender = new();
+    private readonly CapturingLoggerProvider _logs = new();
+    private WebApplicationFactory<Program> _factory = null!;
+    private string _cs = null!;
+
+    private sealed class FixedClock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+
+    private sealed class RecordingSender : IWhatsappSender
+    {
+        public ConcurrentQueue<(string Number, string Text)> Messages { get; } = new();
+        public bool Fail { get; set; }
+
+        /// <summary>The next this-many sends fail, then sends work again.</summary>
+        public int FailNext { get; set; }
+
+        public Task SendMessageAsync(string phoneNumber, string message)
+        {
+            if (Fail || FailNext-- > 0) throw new HttpRequestException("Meta says no for " + phoneNumber);
+            Messages.Enqueue((phoneNumber, message));
+            return Task.CompletedTask;
+        }
+
+        public ConcurrentQueue<string> TemplateNumbers { get; } = new();
+
+        // The scheduler sends reminders as templates (used by the STOP test).
+        public Task SendTemplateAsync(string phoneNumber, TemplateMessage template)
+        {
+            TemplateNumbers.Enqueue(phoneNumber);
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class CapturingLoggerProvider : ILoggerProvider
+    {
+        private readonly ConcurrentQueue<string> _lines = new();
+        public string AllText => string.Join("\n", _lines);
+        public ILogger CreateLogger(string categoryName) => new Capture(_lines);
+        public void Dispose() { }
+
+        private sealed class Capture(ConcurrentQueue<string> lines) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+            public bool IsEnabled(LogLevel logLevel) => true;
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+                lines.Enqueue(formatter(state, exception));
+        }
+    }
+
+    public async Task InitializeAsync()
+    {
+        // Pooling off: this class opens many short connections to its own database, and pooled ones would
+        // pile up (one pool per database) until PostgreSQL says "too many clients" to the other test classes.
+        _cs = await postgres.CreateMigratedDatabaseAsync();
+        _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
+        {
+            b.UseSetting("WhatsApp:UseFake", "true");
+            b.UseSetting("WhatsApp:AppSecret", AppSecret);
+            b.UseSetting("ConnectionStrings:reminder-db", _cs);
+            b.UseSetting("Reminder:TickSeconds", "3600"); // the scheduler must not interfere
+            b.ConfigureServices(s =>
+            {
+                s.AddLogging(l => l.AddProvider(_logs));
+                s.AddSingleton<TimeProvider>(_clock);
+                s.AddSingleton<IWhatsappSender>(_sender);
+            });
+        });
+        _ = _factory.Server;
+    }
+
+    public Task DisposeAsync()
+    {
+        _factory.Dispose();
+        return Task.CompletedTask;
+    }
+
+    // ---- helpers ----------------------------------------------------------------------------------
+
+    private async Task AddPatient(Guid id, string number = Number, bool active = true, DateTimeOffset? optedOutAt = null)
+    {
+        await using var db = PostgresFixture.CreateContext(_cs);
+        db.Patients.Add(new PatientRow
+        {
+            Id = id, Name = "Ammi Jaan", WhatsappNumber = number, Language = "ur", TimeZone = "Asia/Karachi",
+            IsActive = active, OptedOutAt = optedOutAt, AppliedAt = T0,
+        });
+        await db.SaveChangesAsync();
+    }
+
+    private async Task<Guid> AddDose(Guid patientId, DateTimeOffset scheduledAt, string status = DoseStatus.Pending)
+    {
+        await using var db = PostgresFixture.CreateContext(_cs);
+        var dose = new DoseEventRow
+        {
+            Id = Guid.NewGuid(), PatientId = patientId, ScheduledAt = scheduledAt, Medicines = "Panadol 500mg",
+            Status = status, RemindersSent = 1, LastSentAt = scheduledAt, CreatedAt = scheduledAt,
+        };
+        db.DoseEvents.Add(dose);
+        await db.SaveChangesAsync();
+        return dose.Id;
+    }
+
+    private async Task<DoseEventRow> Dose(Guid id)
+    {
+        await using var db = PostgresFixture.CreateContext(_cs);
+        return await db.DoseEvents.AsNoTracking().SingleAsync(d => d.Id == id);
+    }
+
+    private async Task<PatientRow> Patient(Guid id)
+    {
+        await using var db = PostgresFixture.CreateContext(_cs);
+        return await db.Patients.AsNoTracking().SingleAsync(p => p.Id == id);
+    }
+
+    private async Task<int> StoredMessages()
+    {
+        await using var db = PostgresFixture.CreateContext(_cs);
+        return await db.InboundMessages.CountAsync();
+    }
+
+    private Task<HttpResponseMessage> Post(string json)
+    {
+        var bytes = Encoding.UTF8.GetBytes(json);
+        var request = new HttpRequestMessage(HttpMethod.Post, "/webhook") { Content = new ByteArrayContent(bytes) };
+        request.Content.Headers.ContentType = new("application/json");
+        request.Headers.Add("X-Hub-Signature-256", WebhookSignature.Compute(bytes, AppSecret));
+        return _factory.CreateClient().SendAsync(request);
+    }
+
+    // Meta's timestamp: by default "just now" (the fixed clock), so the message is not stale.
+    private static string TextPayload(string id, string text, DateTimeOffset? sentAt = null) =>
+        MetaPayloads.Text(id, text, timestamp: (sentAt ?? Now).ToUnixTimeSeconds());
+
+    private async Task Say(string text, string id = "wamid.R1", DateTimeOffset? sentAt = null)
+    {
+        var response = await Post(TextPayload(id, text, sentAt));
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    private static readonly DateTimeOffset Dose1000 = Now.AddMinutes(-30);
+
+    // ---- tests ------------------------------------------------------------------------------------
+
+    [Fact] // RM-33
+    public async Task Taken_UpdatesTheDose_AndThanksThePatient()
+    {
+        await AddPatient(PatientA);
+        var doseId = await AddDose(PatientA, Dose1000);
+
+        await Say("le li");
+
+        var dose = await Dose(doseId);
+        dose.Status.Should().Be(DoseStatus.Taken);
+        dose.ResponseIntent.Should().Be("Taken");
+        dose.RespondedAt.Should().Be(Now);
+        _sender.Messages.Should().ContainSingle().Which.Should().Be((Number, ReplyTexts.Taken));
+    }
+
+    [Fact] // RM-34
+    public async Task SameMessageDeliveredTwice_ChangesTheDoseOnce_AndAnswersOnce()
+    {
+        await AddPatient(PatientA);
+        var doseId = await AddDose(PatientA, Dose1000);
+
+        await Say("le li", "wamid.DUP");
+        await Say("le li", "wamid.DUP");
+
+        (await Dose(doseId)).Status.Should().Be(DoseStatus.Taken);
+        _sender.Messages.Should().ContainSingle();
+        (await StoredMessages()).Should().Be(1);
+    }
+
+    [Fact] // RM-35
+    public async Task TwoParallelLeLi_ChangeTheDoseOnce_AndAnswerOnce()
+    {
+        await AddPatient(PatientA);
+        var doseId = await AddDose(PatientA, Dose1000);
+
+        var responses = await Task.WhenAll(
+            Post(TextPayload("wamid.P1", "le li")),
+            Post(TextPayload("wamid.P2", "le li")),
+            Post(TextPayload("wamid.P3", "le li")));
+
+        responses.Should().OnlyContain(r => r.StatusCode == HttpStatusCode.OK);
+        (await Dose(doseId)).Status.Should().Be(DoseStatus.Taken);
+        _sender.Messages.Should().ContainSingle();
+        (await StoredMessages()).Should().Be(3);
+    }
+
+    [Theory] // RM-36
+    [InlineData("baad mein", "Later", ReplyTextKind.Later)]
+    [InlineData("abhi nahi", "Later", ReplyTextKind.Later)]
+    [InlineData("nahi", "NotTaken", ReplyTextKind.NotTaken)]
+    public async Task LaterAndNotTaken_KeepTheDosePending_StoreTheIntent_AndAcknowledge(string text, string intent, ReplyTextKind kind)
+    {
+        await AddPatient(PatientA);
+        var doseId = await AddDose(PatientA, Dose1000);
+
+        await Say(text);
+
+        var dose = await Dose(doseId);
+        dose.Status.Should().Be(DoseStatus.Pending);
+        dose.ResponseIntent.Should().Be(intent);
+        dose.RespondedAt.Should().Be(Now);
+        _sender.Messages.Should().ContainSingle().Which.Text.Should().Be(kind == ReplyTextKind.Later ? ReplyTexts.Later : ReplyTexts.NotTaken);
+    }
+
+    public enum ReplyTextKind { Later, NotTaken }
+
+    [Fact] // RM-36: after "baad mein" the patient can still say "le li"
+    public async Task Later_ThenTaken_StillClosesTheDose()
+    {
+        await AddPatient(PatientA);
+        var doseId = await AddDose(PatientA, Dose1000);
+
+        await Say("baad mein", "wamid.L1");
+        await Say("le li", "wamid.L2");
+
+        (await Dose(doseId)).Status.Should().Be(DoseStatus.Taken);
+    }
+
+    [Fact] // RM-37
+    public async Task UnknownReply_AsksYesNo_AndChangesNothing()
+    {
+        await AddPatient(PatientA);
+        var doseId = await AddDose(PatientA, Dose1000);
+
+        await Say("mausam acha hai");
+
+        var dose = await Dose(doseId);
+        dose.Status.Should().Be(DoseStatus.Pending);
+        dose.ResponseIntent.Should().BeNull();
+        _sender.Messages.Should().ContainSingle().Which.Text.Should().Be(ReplyTexts.Unknown);
+    }
+
+    [Fact] // RM-38
+    public async Task Unwell_SetsStatus_AndSendsTheFixedSafetyMessage_WithoutPromisingAnAlert()
+    {
+        await AddPatient(PatientA);
+        var doseId = await AddDose(PatientA, Dose1000);
+
+        await Say("seene mein dard hai");
+
+        var dose = await Dose(doseId);
+        dose.Status.Should().Be(DoseStatus.Unwell);
+        dose.ResponseIntent.Should().Be("Unwell");
+        _sender.Messages.Should().ContainSingle().Which.Text.Should().Be(ReplyTexts.Unwell);
+        ReplyTexts.Unwell.Should().Contain("1122").And.NotContain("caregiver").And.NotContain("alert");
+    }
+
+    [Fact] // RM-38: no pending dose at all
+    public async Task Unwell_WithNoDose_StillSendsTheSafetyMessage()
+    {
+        await AddPatient(PatientA);
+
+        await Say("seene mein dard hai");
+
+        _sender.Messages.Should().ContainSingle().Which.Text.Should().Be(ReplyTexts.Unwell);
+    }
+
+    [Fact] // RM-38: the dose is already Taken
+    public async Task Unwell_AfterTheDoseIsTaken_StillSendsTheSafetyMessage()
+    {
+        await AddPatient(PatientA);
+        var doseId = await AddDose(PatientA, Dose1000);
+
+        await Say("le li", "wamid.U1");
+        await Say("seene mein dard hai", "wamid.U2");
+
+        (await Dose(doseId)).Status.Should().Be(DoseStatus.Taken);
+        _sender.Messages.Select(m => m.Text).Should().Equal(ReplyTexts.Taken, ReplyTexts.Unwell);
+    }
+
+    [Fact] // RM-38: the second unwell message must not be swallowed because the dose is already Unwell
+    public async Task TwoUnwellMessagesInARow_BothGetTheSafetyMessage()
+    {
+        await AddPatient(PatientA);
+        var doseId = await AddDose(PatientA, Dose1000);
+
+        await Say("seene mein dard hai", "wamid.W1");
+        await Say("seene mein dard hai", "wamid.W2");
+
+        (await Dose(doseId)).Status.Should().Be(DoseStatus.Unwell);
+        _sender.Messages.Select(m => m.Text).Should().Equal(ReplyTexts.Unwell, ReplyTexts.Unwell);
+    }
+
+    [Fact] // RM-38: inactive patient, dose untouched
+    public async Task Unwell_FromAnInactivePatient_StillSendsTheSafetyMessage_AndDoesNotTouchTheDose()
+    {
+        await AddPatient(PatientA, active: false);
+        var doseId = await AddDose(PatientA, Dose1000);
+
+        await Say("seene mein dard hai");
+
+        _sender.Messages.Should().ContainSingle().Which.Text.Should().Be(ReplyTexts.Unwell);
+        (await Dose(doseId)).Status.Should().Be(DoseStatus.Pending);
+    }
+
+    [Fact] // RM-38: an inactive record does not hide an active one with the same number
+    public async Task InactiveAndActiveWithTheSameNumber_TheActiveOneIsUsed()
+    {
+        await AddPatient(PatientB, active: false);
+        await AddPatient(PatientA);
+        var doseId = await AddDose(PatientA, Dose1000);
+
+        await Say("le li");
+
+        (await Dose(doseId)).Status.Should().Be(DoseStatus.Taken);
+    }
+
+    [Fact] // RM-38: the dose update fails (table gone), the safety message is still sent
+    public async Task Unwell_WhenTheDoseUpdateFails_StillSendsTheSafetyMessage()
+    {
+        await AddPatient(PatientA);
+        await using (var db = PostgresFixture.CreateContext(_cs))
+            await db.Database.ExecuteSqlRawAsync("DROP TABLE dose_events");
+
+        await Say("seene mein dard hai");
+
+        _sender.Messages.Should().ContainSingle().Which.Text.Should().Be(ReplyTexts.Unwell);
+        _logs.AllText.Should().Contain("Marking dose unwell failed");
+    }
+
+    [Fact] // RM-38: an old redelivery of an unwell message is still answered
+    public async Task Unwell_WithOldSentAt_StillSendsTheSafetyMessage()
+    {
+        await AddPatient(PatientA);
+
+        await Say("seene mein dard hai", sentAt: Now.AddHours(-5));
+
+        _sender.Messages.Should().ContainSingle().Which.Text.Should().Be(ReplyTexts.Unwell);
+    }
+
+    [Fact] // RM-38: one failed send is tried once more
+    public async Task Unwell_WhenTheFirstSendFails_IsSentAgain()
+    {
+        await AddPatient(PatientA);
+        _sender.FailNext = 1;
+
+        await Say("seene mein dard hai");
+
+        _sender.Messages.Should().ContainSingle().Which.Text.Should().Be(ReplyTexts.Unwell);
+        _logs.AllText.Should().Contain("Send failed, trying once more");
+    }
+
+    [Fact] // RM-38: after two failures we give up, but the webhook still answers 200
+    public async Task Unwell_WhenBothSendsFail_StillReturns200()
+    {
+        await AddPatient(PatientA);
+        _sender.FailNext = 2;
+
+        await Say("seene mein dard hai");
+
+        _sender.Messages.Should().BeEmpty();
+        _logs.AllText.Should().Contain("Reply handling failed: HttpRequestException");
+    }
+
+    [Fact] // RM-47: Meta's SentAt decides the window and responded_at
+    public async Task SentAt_IsUsedForTheWindowAndForRespondedAt()
+    {
+        await AddPatient(PatientA);
+        var sentAt = Now.AddMinutes(-5);
+        var inWindowOfSentAt = await AddDose(PatientA, sentAt.AddMinutes(-119));
+
+        await Say("le li", sentAt: sentAt);
+
+        var dose = await Dose(inWindowOfSentAt);
+        dose.Status.Should().Be(DoseStatus.Taken);
+        dose.RespondedAt.Should().Be(sentAt);
+    }
+
+    [Fact] // RM-47: a SentAt far in the future is not believed
+    public async Task SentAtInTheFuture_IsClampedToNow()
+    {
+        await AddPatient(PatientA);
+        var doseId = await AddDose(PatientA, Dose1000);
+
+        await Say("le li", sentAt: Now.AddHours(1));
+
+        (await Dose(doseId)).RespondedAt.Should().Be(Now);
+    }
+
+    [Theory] // RM-47: a stale redelivery must not touch a newer pending dose
+    [InlineData("le li")]
+    [InlineData("baad mein")]
+    [InlineData("mausam acha hai")]
+    public async Task OldSentAt_WithANewerPendingDose_ChangesNothingAndSendsNothing(string text)
+    {
+        await AddPatient(PatientA);
+        var doseId = await AddDose(PatientA, Dose1000);
+
+        await Say(text, sentAt: Now.AddHours(-3));
+
+        var dose = await Dose(doseId);
+        dose.Status.Should().Be(DoseStatus.Pending);
+        dose.ResponseIntent.Should().BeNull();
+        _sender.Messages.Should().BeEmpty();
+    }
+
+    [Fact] // RM-47: even if the old reply fits the old dose, 10+ minutes old means ignored
+    public async Task SentAtOlderThanTenMinutes_IsIgnoredEvenForAMatchingDose()
+    {
+        await AddPatient(PatientA);
+        var sentAt = Now.AddMinutes(-11);
+        var doseId = await AddDose(PatientA, sentAt.AddMinutes(-20));
+
+        await Say("le li", sentAt: sentAt);
+
+        (await Dose(doseId)).Status.Should().Be(DoseStatus.Pending);
+        _sender.Messages.Should().BeEmpty();
+    }
+
+    [Theory] // RM-39
+    [InlineData("STOP")]
+    [InlineData("  Stop  ")]
+    [InlineData("stop")]
+    [InlineData("Stop.")]
+    [InlineData("STOP!")]
+    [InlineData("stop 🙏")]
+    [InlineData("...stop?!  ")]
+    public async Task Stop_OptsOutOnce_SendsConfirmation_AndTheSchedulerSendsNothingAfterwards(string text)
+    {
+        await AddPatient(PatientA);
+        await AddPatient(PatientB, number: "920000000002"); // positive control: not opted out
+        var doseId = await AddDose(PatientA, Dose1000);
+
+        await Say(text, "wamid.S1");
+
+        (await Patient(PatientA)).OptedOutAt.Should().Be(Now);
+        (await Dose(doseId)).Status.Should().Be(DoseStatus.Pending, "STOP does nothing else");
+        _sender.Messages.Should().ContainSingle().Which.Text.Should().Be(ReplyTexts.StopConfirmation);
+
+        // The scheduler, ticking at the 10:00 dose time of the next day, must skip the opted-out patient.
+        await AddScheduleAt1000(PatientA);
+        await AddScheduleAt1000(PatientB);
+        var tomorrow = new FixedClock(Now.AddDays(1).AddMinutes(-27)); // 10:03 Karachi
+        await RunSchedulerOnce(tomorrow);
+        await using var db = PostgresFixture.CreateContext(_cs);
+        (await db.DoseEvents.CountAsync(d => d.PatientId == PatientA)).Should().Be(1, "no new dose row for an opted-out patient");
+        (await db.DoseEvents.CountAsync(d => d.PatientId == PatientB)).Should().Be(1, "the scheduler works: a patient who did not opt out gets a dose");
+        _sender.TemplateNumbers.Should().Equal("920000000002");
+    }
+
+    [Fact] // RM-40: STOP from an inactive patient does nothing
+    public async Task Stop_FromAnInactivePatient_DoesNothing()
+    {
+        await AddPatient(PatientA, active: false);
+
+        await Say("stop");
+
+        (await Patient(PatientA)).OptedOutAt.Should().BeNull();
+        _sender.Messages.Should().BeEmpty();
+    }
+
+    [Fact] // RM-39: a failed confirmation is sent once more
+    public async Task Stop_WhenTheFirstConfirmationFails_IsSentAgain()
+    {
+        await AddPatient(PatientA);
+        _sender.FailNext = 1;
+
+        await Say("stop");
+
+        (await Patient(PatientA)).OptedOutAt.Should().Be(Now);
+        _sender.Messages.Should().ContainSingle().Which.Text.Should().Be(ReplyTexts.StopConfirmation);
+    }
+
+    [Fact] // RM-39
+    public async Task StopTwice_IsFine_FirstDateIsKept_AndBothAreConfirmed()
+    {
+        await AddPatient(PatientA);
+
+        await Say("stop", "wamid.S1");
+        await Say("STOP", "wamid.S2");
+
+        (await Patient(PatientA)).OptedOutAt.Should().Be(Now);
+        _sender.Messages.Select(m => m.Text).Should().Equal(ReplyTexts.StopConfirmation, ReplyTexts.StopConfirmation);
+    }
+
+    [Fact] // RM-40: STOP is a whole-message match, a sentence containing the word is not STOP
+    public async Task StopInsideASentence_IsNotStop()
+    {
+        await AddPatient(PatientA);
+
+        await Say("please stop the pain");
+        await Say("stop. please", "wamid.R2");
+        await Say("s.t.o.p", "wamid.R3");
+
+        (await Patient(PatientA)).OptedOutAt.Should().BeNull();
+    }
+
+    [Fact] // RM-41
+    public async Task OptedOutPatient_GetsNoAnswerAndNoChange_ExceptTheSafetyMessageWhenUnwell()
+    {
+        await AddPatient(PatientA, optedOutAt: Now.AddDays(-1));
+        var doseId = await AddDose(PatientA, Dose1000);
+
+        await Say("le li", "wamid.O1");
+        _sender.Messages.Should().BeEmpty();
+        (await Dose(doseId)).Status.Should().Be(DoseStatus.Pending);
+
+        await Say("seene mein dard hai", "wamid.O2");
+        _sender.Messages.Should().ContainSingle().Which.Text.Should().Be(ReplyTexts.Unwell);
+        (await Dose(doseId)).Status.Should().Be(DoseStatus.Pending, "an opted-out patient's doses are not changed");
+    }
+
+    [Fact] // RM-42
+    public async Task UnknownSender_ChangesNothing_AndSendsNothing()
+    {
+        await AddPatient(PatientA, number: "920000000002");
+        var doseId = await AddDose(PatientA, Dose1000);
+
+        await Say("le li"); // from 920000000001, nobody we know
+
+        (await Dose(doseId)).Status.Should().Be(DoseStatus.Pending);
+        _sender.Messages.Should().BeEmpty();
+        (await StoredMessages()).Should().Be(1, "the message is still stored");
+    }
+
+    [Theory] // RM-43
+    [InlineData(-121)] // older than 2 hours
+    [InlineData(5)]    // in the future
+    public async Task DoseOlderThanTwoHours_OrInTheFuture_IsIgnored(int minutesFromNow)
+    {
+        await AddPatient(PatientA);
+        var doseId = await AddDose(PatientA, Now.AddMinutes(minutesFromNow));
+
+        await Say("le li");
+
+        (await Dose(doseId)).Status.Should().Be(DoseStatus.Pending);
+        _sender.Messages.Should().BeEmpty();
+    }
+
+    [Fact] // RM-43: the edge is inclusive and the NEWEST pending dose wins
+    public async Task NewestPendingDoseInTheWindow_IsTheOneThatChanges()
+    {
+        await AddPatient(PatientA);
+        var oldest = await AddDose(PatientA, Now.AddMinutes(-120));
+        var newest = await AddDose(PatientA, Now.AddMinutes(-10));
+
+        await Say("le li");
+
+        (await Dose(newest)).Status.Should().Be(DoseStatus.Taken);
+        (await Dose(oldest)).Status.Should().Be(DoseStatus.Pending);
+    }
+
+    [Fact] // RM-44
+    public async Task AudioMessage_IsStoredButIgnoredByTheHandler()
+    {
+        await AddPatient(PatientA);
+        var doseId = await AddDose(PatientA, Dose1000);
+
+        var response = await Post(MetaPayloads.Audio("wamid.A1", "media-1"));
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await Dose(doseId)).Status.Should().Be(DoseStatus.Pending);
+        _sender.Messages.Should().BeEmpty();
+        (await StoredMessages()).Should().Be(1);
+    }
+
+    [Fact] // RM-45
+    public async Task SendingTheAnswerFails_StillReturns200_AndTheMessageIsKept()
+    {
+        await AddPatient(PatientA);
+        var doseId = await AddDose(PatientA, Dose1000);
+        _sender.Fail = true;
+
+        var response = await Post(TextPayload("wamid.F1", "le li"));
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await StoredMessages()).Should().Be(1);
+        (await Dose(doseId)).Status.Should().Be(DoseStatus.Taken, "the update happened before the send");
+        _logs.AllText.Should().Contain("Reply handling failed: HttpRequestException");
+    }
+
+    [Fact] // RM-46
+    public async Task Logs_ContainNoNumberAndNoMessageText()
+    {
+        await AddPatient(PatientA);
+        await AddDose(PatientA, Dose1000);
+
+        await Say("le li secretword", "wamid.G1");
+        await Say("seene mein dard hai", "wamid.G2");
+        await Say("stop", "wamid.G3");
+        _sender.Fail = true;
+        await Say("stop", "wamid.G4");
+
+        _logs.AllText.Should().Contain(PatientA.ToString());
+        _logs.AllText.Should().NotContain(Number).And.NotContain("secretword")
+            .And.NotContain("seene").And.NotContain("Ammi").And.NotContain("Panadol");
+    }
+
+    // ---- scheduler helper for the STOP test --------------------------------------------------------
+
+    private async Task AddScheduleAt1000(Guid patientId)
+    {
+        await using var db = PostgresFixture.CreateContext(_cs);
+        db.PatientSchedules.Add(new PatientScheduleRow
+        {
+            Id = Guid.NewGuid(), PatientId = patientId, MedicationId = Guid.NewGuid(), MedicationName = "Panadol",
+            DoseQuantity = 1, Instructions = "AfterFood", StartDate = new DateOnly(2026, 12, 1),
+            TimeOfDay = new TimeOnly(10, 0), DaysOfWeek = [1, 2, 3, 4, 5, 6, 7],
+        });
+        await db.SaveChangesAsync();
+    }
+
+    private async Task RunSchedulerOnce(TimeProvider clock)
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton(clock);
+        services.AddSingleton<IWhatsappSender>(_sender);
+        services.AddSingleton(new WhatsappTemplates(Options.Create(new WhatsappOptions())));
+        services.AddDbContext<ReminderDbContext>(o => o.UseNpgsql(_cs));
+        services.AddScoped<DoseEventStore>();
+        using var provider = services.BuildServiceProvider();
+
+        var scheduler = new ReminderScheduler(provider.GetRequiredService<IServiceScopeFactory>(), clock,
+            Options.Create(new ReminderSchedulerOptions()), Microsoft.Extensions.Logging.Abstractions.NullLogger<ReminderScheduler>.Instance);
+        var result = await scheduler.RunOnceAsync(CancellationToken.None);
+        result.Failed.Should().Be(0);
+    }
+}

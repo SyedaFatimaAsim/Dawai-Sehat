@@ -105,6 +105,8 @@ public class ReminderDbContext(DbContextOptions<ReminderDbContext> options) : Db
             e.Property(x => x.RemindersSent).HasColumnName("reminders_sent");
             e.Property(x => x.LastSentAt).HasColumnName("last_sent_at");
             e.Property(x => x.CreatedAt).HasColumnName("created_at");
+            e.Property(x => x.RespondedAt).HasColumnName("responded_at");
+            e.Property(x => x.ResponseIntent).HasColumnName("response_intent").HasMaxLength(16);
 
             // One dose per patient and time (architecture.md section 7): the guard against double doses.
             e.HasIndex(x => new { x.PatientId, x.ScheduledAt }).IsUnique().HasDatabaseName("ux_dose_events_patient_id_scheduled_at");

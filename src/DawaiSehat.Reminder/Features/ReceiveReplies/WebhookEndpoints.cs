@@ -1,4 +1,5 @@
 using System.Text.Json;
+using DawaiSehat.Reminder.Features.HandleReplies;
 using DawaiSehat.Reminder.Messaging;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc;
@@ -96,7 +97,10 @@ public static class WebhookEndpoints
         var stored = 0;
         foreach (var message in parsed.Messages)
         {
-            if (await store.TryAddAsync(message, cancellationToken)) stored++;
+            // A duplicate delivery is stored once and handled once: only a NEW message goes on to the reply handler.
+            if (!await store.TryAddAsync(message, cancellationToken)) continue;
+            stored++;
+            await HandleSafelyAsync(request.HttpContext.RequestServices, message, logger, cancellationToken);
         }
 
         // Counts and message types only: no phone numbers and no message text in logs.
@@ -108,6 +112,25 @@ public static class WebhookEndpoints
                 parsed.SkippedTypes.Count, string.Join(",", parsed.SkippedTypes.Distinct()));
         }
         return Results.Ok();
+    }
+
+    // The message is already saved. Whatever goes wrong while acting on it must not change the 200 answer
+    // (Meta would retry, and the duplicate would be skipped anyway). Log the error type only: messages may hold private data.
+    // The handler is looked up inside the try, so even a missing database setting cannot turn the answer into a 500.
+    // KNOWN LIMIT: a handler failure is never retried. The message is stored, we answer 200, and if Meta redelivers it,
+    // the duplicate is skipped before the handler runs. Follow-up: a handled_at column plus a sweeper that re-runs
+    // stored messages that were never handled.
+    private static async Task HandleSafelyAsync(IServiceProvider services, InboundMessage message,
+        ILogger<Program> logger, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await services.GetRequiredService<IReplyHandler>().HandleAsync(message, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogError("Reply handling failed: {ErrorType}", ex.GetType().Name);
+        }
     }
 
     // Reads the body in chunks, so a body with no Content-Length (chunked) is capped too.

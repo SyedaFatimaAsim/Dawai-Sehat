@@ -1,4 +1,5 @@
 using DawaiSehat.Reminder.Data;
+using DawaiSehat.Reminder.Features.HandleReplies;
 using DawaiSehat.Reminder.Features.ReceiveReplies;
 using DawaiSehat.Reminder.Features.SendReminders;
 using DawaiSehat.Reminder.Features.SyncSchedules;
@@ -32,6 +33,7 @@ builder.Services.AddDbContext<ReminderDbContext>((sp, options) =>
     options.UseNpgsql(sp.GetRequiredService<IConfiguration>().GetConnectionString("reminder-db")
         ?? throw new InvalidOperationException("ConnectionStrings:reminder-db is not set. Run through the AppHost, or use dotnet user-secrets.")));
 builder.Services.AddScoped<IInboundMessageStore, PostgresInboundMessageStore>();
+builder.Services.AddScoped<IReplyHandler, ReplyHandler>();
 var scheduleSyncOn = builder.Services.AddScheduleSync(builder.Configuration);
 // The dose reminder job (off without a database).
 builder.Services.AddReminderScheduler(builder.Configuration);
