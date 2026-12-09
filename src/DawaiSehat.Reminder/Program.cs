@@ -28,6 +28,9 @@ builder.Services.AddOptions<WhatsappOptions>()
     .ValidateOnStart();
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<WhatsappTemplates>();
+// Readiness probe (/health/ready): checks the database connection only.
+builder.Services.AddHealthChecks().AddCheck<DatabaseReadinessCheck>("database", tags: [Microsoft.Extensions.Hosting.Extensions.ReadyTag]);
+
 // Each service has its own database (reminder_db). Aspire injects ConnectionStrings:reminder-db;
 // when running without Aspire, set it with dotnet user-secrets (it contains a password).
 builder.Services.AddDbContext<ReminderDbContext>((sp, options) =>
@@ -64,7 +67,7 @@ if (app.Environment.IsDevelopment())
     app.MapOpenApi();
 }
 
-app.MapDefaultEndpoints(); // /health and /alive (Development only, see ServiceDefaults)
+app.MapDefaultEndpoints(); // /health/live and /health/ready always; /health and /alive in Development (see ServiceDefaults)
 
 app.UseHttpsRedirection();
 

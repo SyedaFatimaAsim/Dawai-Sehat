@@ -4,14 +4,14 @@ What Fatima needs to deploy each service. Claude keeps this file current and nev
 Secret and variable **names only, never values**. In .NET, `WhatsApp:Token` is set as the environment
 variable `WhatsApp__Token` (double underscore). Locally use `dotnet user-secrets`.
 
-Status: Reminder and Care services (Care: login only so far). Dockerfile and a production health endpoint are planned for Day 11.
+Status: Reminder and Care services, each with a production Dockerfile and health probes. Nothing is deployed by Claude.
 
 ## Reminder Service (`src/DawaiSehat.Reminder`)
 
 | Item | Value |
 |---|---|
-| Dockerfile | Not yet (Day 11) |
-| Health endpoint | `/health` and `/alive` exist but are **Development only** (ServiceDefaults). Must be enabled for production on Day 11 |
+| Dockerfile | `src/DawaiSehat.Reminder/Dockerfile`. Build from the repo root: `docker build -f src/DawaiSehat.Reminder/Dockerfile -t dawai-reminder .` See "Docker images" below |
+| Health endpoint | `/health/live` (liveness, no dependency) and `/health/ready` (readiness, checks the `reminder_db` connection), always on. `/health` and `/alive` remain Development only. See "Docker images" below |
 | Database | PostgreSQL database `reminder_db` (one server, one database per service). Table `inbound_messages` so far |
 | Kafka | Reminder is a **consumer** (background `ScheduleSyncService`, `Confluent.Kafka`). Consumer group `reminder`. Topics read: `care.patients` (`PatientRegistered`) and `care.medications` (`MedicationScheduleChanged`). Auto-commit is off: the offset is committed only after the database transaction succeeded. Start position for a new group: earliest. **Retried** (every 2 seconds, later messages on the partition wait): connection or timeout errors, i.e. the database is down. **Skipped and committed** (logged by topic/partition/offset only, never the content): bad JSON, bad time or weekday, missing fields, text longer than the column limits (`FieldLimits`) or containing a NUL character, and any PostgreSQL error with SQLSTATE class 22 (data exception) or 23 (constraint violation). Skipped messages are lost for good: a dead-letter topic to park them is a follow-up. Kafka client errors are logged by error code only. Without `ConnectionStrings__kafka` the reader is off and a warning is logged. Run one Reminder instance or several: the group splits partitions, and per-patient order is kept because the key is the patient id |
 | Reminder scheduler (migration `AddDoseEvents`) | Background job `ReminderScheduler` (hosted service, runs in the same process; started only when `ConnectionStrings__reminder-db` is set). Every tick it creates one `dose_events` row per patient and time (unique index on `patient_id, scheduled_at`; partial index on `scheduled_at` where `status = 'Pending'`) and sends the `dose_reminder` template through the same sender as the webhook (`UseFake=true` logs only). Grace window 10 minutes (constant in code): a reminder is never sent later than that. New column `patients.opted_out_at` (set by the STOP reply in a later PR; Care events never change it). **`dose_events` holds medicine names**. Logs contain counts, patient ids and dose ids only. **Run exactly one Reminder instance for now**: with two, both could send the same reminder; the unique index keeps one dose row, not one message. A Redis lock (or `FOR UPDATE SKIP LOCKED`) is the follow-up before scaling out. **Known limitations:** (1) the dose row's `medicines` text is frozen when the row is created: a medicine added later for the same time gets no reminder for that dose if one was already sent (it is included from the next day). (2) Patients are handled one after the other, so a slow WhatsApp sender delays the patients behind it inside the 10 minute grace window. Run `--migrate` before deploying this version |
@@ -64,8 +64,8 @@ Before `UseFake=false` works, all four templates (welcome, dose reminder, missed
 
 | Item | Value |
 |---|---|
-| Dockerfile | Not yet (Day 11) |
-| Health endpoint | `/health` and `/alive` exist but are **Development only** (ServiceDefaults), same as Reminder |
+| Dockerfile | `src/DawaiSehat.Care/Dockerfile`. Build from the repo root: `docker build -f src/DawaiSehat.Care/Dockerfile -t dawai-care .` See "Docker images" below |
+| Health endpoint | `/health/live` and `/health/ready` (checks the `care_db` connection), always on. `/health` and `/alive` remain Development only |
 | Database | PostgreSQL database `care_db` (same server as `reminder_db`, own database). Tables: `caregivers`, `caregiver_claims`, `caregiver_logins`, `caregiver_tokens` (Identity; the last three stay empty for now), `patients` (unique index on `whatsapp_number`, foreign key to `caregivers`; migration `AddPatients`), `outbox_messages` (migration `AddOutbox`: id = event id, topic, key, type, payload jsonb, created_at, sent_at, attempts; partial index on unsent rows), `medications` and `medication_schedules` (migration `AddMedications`; schedule times are local wall-clock `time` in the patient's time zone, `days_of_week` is `smallint[]`). Run `--migrate` |
 | Time zones | Patients are stored with IANA ids (`Asia/Karachi`; Windows ids are rejected). **The Docker image must include `tzdata`** (Linux): without it `Asia/Karachi` cannot be resolved and Care refuses to start with a message naming the zone. Alpine images need `apk add tzdata`; Debian slim images need the `tzdata` package |
 | Medicines and outbox: do NOT deploy alone | Adding or deleting a patient or medicine now writes an event to the `outbox_messages` table (migration `AddOutbox`), and the publisher sends it to Kafka. **Do not deploy Care medicines/outbox without the Reminder consumer (PR `feature/reminder-schedule-sync`, now built) and a running Kafka**: without a consumer, Reminder never learns about medicines (reminders keep going for deleted ones). Events are not lost while Kafka is down: they wait in the table. Outbox rows are never deleted yet (cleanup is a follow-up): **sent rows keep the patient name and WhatsApp number in `payload` until a cleanup job exists** (follow-up). Known trade-off: the publisher stops at the first failing row to keep order, so **one permanently failing row blocks all later rows** (the `attempts` column is only counted, not used to skip or park a row). Medicine changes lock the patient row (`SELECT ... FOR UPDATE`) so one patient's snapshots are never stale; the publisher assumes **one Care instance**: several instances would need `FOR UPDATE SKIP LOCKED` when picking rows. Medicines also have database CHECK constraints (`ck_medications_*`, `ck_medication_schedules_days_of_week`); no date-horizon limits and no soft delete yet |
@@ -94,3 +94,40 @@ Before `UseFake=false` works, all four templates (welcome, dose reminder, missed
 - Signup and login cap sizes (password 128, email 254, name 100 characters) before hashing.
 - **Known follow-up: rate limiting** on `/auth/login` and `/auth/signup` (per IP) is not done yet. Lockout protects single accounts only. Login also does a dummy password check for unknown emails, which narrows but does not remove timing differences.
 - Reminder will later validate these tokens, so it will need the same `Jwt__SigningKey`, `Jwt__Issuer` and `Jwt__Audience`. Not needed yet.
+
+## Docker images (both services)
+
+Build from the **repository root** (the services reference `DawaiSehat.Contracts` and `DawaiSehat.ServiceDefaults`):
+
+```
+docker build -f src/DawaiSehat.Care/Dockerfile -t dawai-care .
+docker build -f src/DawaiSehat.Reminder/Dockerfile -t dawai-reminder .
+```
+
+| Item | Value |
+|---|---|
+| Base images | build `mcr.microsoft.com/dotnet/sdk:10.0`, run `mcr.microsoft.com/dotnet/aspnet:10.0` (Debian) with `tzdata` installed (so `Asia/Karachi` resolves) |
+| User | Non-root (`app`, uid 1654) |
+| Port | Container listens on **8080**, plain HTTP (`ASPNETCORE_URLS=http://+:8080`). TLS ends at the load balancer. The log line "Failed to determine the https port for redirect" is expected and harmless |
+| Environment | `ASPNETCORE_ENVIRONMENT=Production` is the image default. No secrets are in the image; pass every setting as an environment variable (names in the tables above) |
+| Liveness probe | `GET /health/live`: 200 `Healthy` while the process runs. Checks no dependency, so a database outage does not restart the container. Use as the container health check |
+| Readiness probe | `GET /health/ready`: 200 `Healthy` when the service can open a connection to its own database, 503 `Unhealthy` otherwise. The body is only that one word (no error text, no host names). Use as the load balancer target group health check |
+| Not in the image | No Kafka, Redis or database. Kafka and Redis are not part of the probes |
+
+### Run migrations from the image
+
+`--migrate` applies pending migrations and exits (exit code 0 = done; it never starts the web server). Run it before the new version starts. The connection string is a secret: take it from your secret store, never type it into a file.
+
+```
+# Reminder
+docker run --rm -e "ConnectionStrings__reminder-db=<connection string>" dawai-reminder --migrate
+
+# Care: ALSO needs the three Jwt settings, because they are validated at start, before --migrate runs
+docker run --rm \
+  -e "ConnectionStrings__care-db=<connection string>" \
+  -e "Jwt__SigningKey=<secret, at least 32 characters>" \
+  -e "Jwt__Issuer=<issuer>" -e "Jwt__Audience=<audience>" \
+  dawai-care --migrate
+```
+
+Without the Jwt settings Care's `--migrate` stops with "Jwt:SigningKey must be set". The container must reach the database (same network or security group). In ECS this is a one-off task run with the same task definition and the command override `--migrate`.

@@ -333,6 +333,19 @@ Run only these: `dotnet test --filter "Category=Integration"`.
 | RX-08 | Safety | Photo access | Caregiver B requests caregiver A's photo | 404 | P1 | Planned | |
 | RX-09 | Eval | Extraction accuracy | 20 labelled prescriptions | Report name, strength and schedule accuracy | P1 | Planned | |
 
+### 3.6b Deployment and health (Care and Reminder)
+
+OPS-01 to OPS-06 are Reminder tests, OPS-11 to OPS-16 are the same checks for Care. OPS-06 and OPS-16 need Docker. The images themselves are smoke-tested by hand (see the pull request), not in CI.
+
+| ID | Level | Scenario | Steps / input | Expected result | Priority | Status | Test name |
+|---|---|---|---|---|---|---|---|
+| OPS-01 / OPS-11 | API | Liveness in Production | Environment Production, database unreachable, `GET /health/live` | 200, body `Healthy` (no dependency checked) | P1 | Passing | HealthEndpointTests.Live_InProduction_Returns200WithoutNeedingTheDatabase (Reminder.Tests and Care.Tests) |
+| OPS-02 / OPS-12 | API | Readiness with database down | Production, unreachable database, `GET /health/ready` | 503, body is only `Unhealthy`; no host name or password in it | P1 | Passing | HealthEndpointTests.Ready_DatabaseDown_Returns503AndExposesNoDetails |
+| OPS-03 / OPS-13 | API | Dev-only endpoints hidden | Production, `GET /health` and `/alive` | 404 | P2 | Passing | HealthEndpointTests.DevelopmentOnlyEndpoints_InProduction_AreNotFound |
+| OPS-04 / OPS-14 | API | Development behaviour kept | Development, `GET /alive` and `/health/live` | 200 and 200 | P2 | Passing | HealthEndpointTests.Development_KeepsAliveAndAlsoHasTheProbes |
+| OPS-05 / OPS-15 | API | Readiness without a connection string | Development, none set, `GET /health/ready` | 503 (not 500) | P2 | Passing | HealthEndpointTests.Ready_NoDatabaseConfigured_Returns503 |
+| OPS-06 / OPS-16 | Integration | Readiness with a real database | Production, migrated PostgreSQL container, `GET /health/ready` | 200, body `Healthy` | P1 | Passing | HealthReadyDatabaseTests.Ready_DatabaseReachable_Returns200 |
+
 ### 3.7 Safety
 
 | ID | Level | Scenario | Steps / input | Expected result | Priority | Status | Test name |
