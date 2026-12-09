@@ -1,4 +1,5 @@
 using DawaiSehat.Reminder.Data;
+using DawaiSehat.Reminder.Data.Outbox;
 using DawaiSehat.Reminder.Features.HandleReplies;
 using DawaiSehat.Reminder.Features.ReceiveReplies;
 using DawaiSehat.Reminder.Features.SendReminders;
@@ -37,6 +38,8 @@ builder.Services.AddScoped<IReplyHandler, ReplyHandler>();
 var scheduleSyncOn = builder.Services.AddScheduleSync(builder.Configuration);
 // The dose reminder job (off without a database).
 builder.Services.AddReminderScheduler(builder.Configuration);
+// Sends the DoseMissed and PatientUnwell events from the outbox table to Kafka (off without ConnectionStrings:kafka).
+var outboxOn = builder.Services.AddOutboxPublisher(builder.Configuration);
 
 var useFake = builder.Configuration.GetValue("WhatsApp:UseFake", true);
 
@@ -122,6 +125,11 @@ if (!hasDatabase)
 if (!scheduleSyncOn)
 {
     app.Logger.LogWarning("ConnectionStrings:kafka is not set: schedule changes from Care are NOT received. Run through the AppHost.");
+}
+
+if (!outboxOn)
+{
+    app.Logger.LogWarning("ConnectionStrings:kafka is not set: missed-dose and unwell events stay in the outbox table and are NOT sent. Run through the AppHost.");
 }
 
 // Migrations: `dotnet run -- --migrate` applies them and exits (the separate deployment step).

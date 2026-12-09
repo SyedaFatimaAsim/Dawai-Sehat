@@ -11,4 +11,7 @@ public static class Topics
 
     /// <summary>Medicine schedule events. Message key = patient id.</summary>
     public const string Medications = "care.medications";
+
+    /// <summary>Dose events from the Reminder service (DoseMissed, PatientUnwell). Message key = patient id.</summary>
+    public const string Doses = "doses";
 }

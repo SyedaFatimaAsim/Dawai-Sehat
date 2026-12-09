@@ -13,6 +13,8 @@ public static class ReminderSchedulerServiceCollectionExtensions
         services.AddOptions<ReminderSchedulerOptions>()
             .Bind(configuration.GetSection("Reminder"))
             .Validate(o => o.TickSeconds is >= 1 and <= 3600, "Reminder:TickSeconds must be between 1 and 3600.")
+            .Validate(o => o.SecondReminderAfterMinutes >= 1, "Reminder:SecondReminderAfterMinutes must be at least 1.")
+            .Validate(o => o.MissedAfterSecondMinutes >= 1, "Reminder:MissedAfterSecondMinutes must be at least 1.")
             .ValidateOnStart();
         services.AddScoped<DoseEventStore>();
         services.AddHostedService<ReminderScheduler>();
