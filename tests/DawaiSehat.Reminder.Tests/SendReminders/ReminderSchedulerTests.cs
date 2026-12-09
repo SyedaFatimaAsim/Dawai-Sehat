@@ -1,5 +1,7 @@
 using DawaiSehat.Contracts;
 using DawaiSehat.Reminder.Data;
+using DawaiSehat.Reminder.Data.Outbox;
+using System.Text.Json;
 using DawaiSehat.Reminder.Features.SendReminders;
 using DawaiSehat.Reminder.Features.SyncSchedules;
 using DawaiSehat.Reminder.Messaging;
@@ -17,7 +19,7 @@ using static DawaiSehat.Reminder.Tests.SyncSchedules.Events;
 
 namespace DawaiSehat.Reminder.Tests.SendReminders;
 
-// Test plan: DS-08, DS-11, RM-25 to RM-31. Real PostgreSQL (Docker must be running); fixed clock, fake sender, no real waiting.
+// Test plan: DS-08, DS-11, RM-25 to RM-31, RM-48 to RM-55, RM-68 to RM-70. Real PostgreSQL (Docker must be running); fixed clock, fake sender, no real waiting.
 [Collection("postgres")]
 [Trait("Category", "Integration")]
 public class ReminderSchedulerTests(PostgresFixture postgres)
@@ -42,10 +44,14 @@ public class ReminderSchedulerTests(PostgresFixture postgres)
         public HashSet<string> FailFor { get; } = [];
         public HashSet<string> FailForMedicines { get; } = [];
 
+        /// <summary>Numbers whose send times out (TaskCanceledException, like an HttpClient timeout).</summary>
+        public HashSet<string> TimeoutFor { get; } = [];
+
         public Task SendMessageAsync(string phoneNumber, string message) => throw new NotSupportedException();
 
         public Task SendTemplateAsync(string phoneNumber, TemplateMessage template)
         {
+            if (TimeoutFor.Contains(phoneNumber)) throw new TaskCanceledException("The request timed out");
             if (FailFor.Contains(phoneNumber)) throw new HttpRequestException("Meta says no for " + phoneNumber);
             if (FailForMedicines.Contains(template.BodyParameters[1])) throw new HttpRequestException("Meta says no for a medicine");
             lock (Sent) Sent.Add((phoneNumber, template)); // parallel scheduler runs share this sender
@@ -63,6 +69,8 @@ public class ReminderSchedulerTests(PostgresFixture postgres)
         /// Runs one tick and fails the test if the number of failures is not the expected one (default 0),
         /// so a swallowed error shows its real cause (the log lines) instead of a confusing later assertion.
         /// </summary>
+        public ReminderSchedulerOptions SchedulerOptions { get; set; } = new();
+
         public async Task RunOnce(int expectedFailures = 0)
         {
             var services = new ServiceCollection();
@@ -75,13 +83,34 @@ public class ReminderSchedulerTests(PostgresFixture postgres)
 
             var linesBefore = logger.Count;
             var scheduler = new ReminderScheduler(provider.GetRequiredService<IServiceScopeFactory>(), clock,
-                Options.Create(new ReminderSchedulerOptions()), logger);
+                Microsoft.Extensions.Options.Options.Create(SchedulerOptions), logger);
             var result = await scheduler.RunOnceAsync(CancellationToken.None);
 
             // Only the lines of this run: an earlier run in the same test may have logged an expected failure.
             var newLines = logger.TextSince(linesBefore);
             result.Failed.Should().Be(expectedFailures, "the scheduler log said:\n" + newLines);
             if (expectedFailures == 0) newLines.Should().NotContain("failed for patient");
+        }
+
+        public async Task<List<OutboxMessage>> Outbox()
+        {
+            await using var db = PostgresFixture.CreateContext(connectionString);
+            return await db.OutboxMessages.AsNoTracking().OrderBy(m => m.CreatedAt).ToListAsync();
+        }
+
+        public async Task SetPatient(Guid id, bool? active = null, DateTimeOffset? optedOutAt = null)
+        {
+            await using var db = PostgresFixture.CreateContext(connectionString);
+            var patient = await db.Patients.SingleAsync(p => p.Id == id);
+            if (active is not null) patient.IsActive = active.Value;
+            if (optedOutAt is not null) patient.OptedOutAt = optedOutAt;
+            await db.SaveChangesAsync();
+        }
+
+        public async Task SetDoseStatus(string status)
+        {
+            await using var db = PostgresFixture.CreateContext(connectionString);
+            await db.DoseEvents.ExecuteUpdateAsync(set => set.SetProperty(d => d.Status, status));
         }
 
         public async Task<List<DoseEventRow>> Doses()
@@ -326,11 +355,316 @@ public class ReminderSchedulerTests(PostgresFixture postgres)
         var (h, cs) = await NewHarness();
         await AddPatient(cs, PatientA, medicines: PanadolAndBrufen);
         await h.RunOnce();
+        await h.SetDoseStatus(DoseStatus.Taken); // answered, so the follow-up does not touch it
 
         h.Clock.Now = At0803.AddDays(1);
         await h.RunOnce();
 
         (await h.Doses()).Should().HaveCount(2);
         h.Sender.Sent.Should().HaveCount(2);
+    }
+
+    // ---- follow-up: second reminder, Missed and the DoseMissed event (RM-48 to RM-54) ----------------
+    // Timeline with the default timers: first reminder 08:03 (the clock is UTC; the dose is 03:00 UTC), second 30 minutes
+    // later, Missed 30 minutes after the second.
+
+    private static readonly DateTimeOffset SecondDue = At0803.AddMinutes(30);
+    private static readonly DateTimeOffset MissedDue = SecondDue.AddMinutes(30);
+
+    [Fact] // RM-48
+    public async Task SecondReminder_NotBeforeThirtyMinutes_ThenExactlyOnce_WithTheDoseRowMedicines()
+    {
+        var (h, cs) = await NewHarness();
+        await AddPatient(cs, PatientA, medicines: PanadolAndBrufen);
+        await h.RunOnce();
+
+        h.Clock.Now = SecondDue.AddSeconds(-1);
+        await h.RunOnce();
+        h.Sender.Sent.Should().ContainSingle("29 minutes 59 seconds after the first reminder is too early");
+
+        h.Clock.Now = SecondDue;
+        await h.RunOnce();
+        h.Clock.Now = SecondDue.AddMinutes(5);
+        await h.RunOnce();
+        await h.RunOnce();
+
+        h.Sender.Sent.Should().HaveCount(2);
+        h.Sender.Sent[1].Number.Should().Be(NumberA);
+        h.Sender.Sent[1].Template.Name.Should().Be(TemplateNames.DoseReminder);
+        h.Sender.Sent[1].Template.BodyParameters.Should().Equal("Ammi Jaan", "Brufen, Panadol 500mg");
+        var dose = (await h.Doses()).Single();
+        dose.RemindersSent.Should().Be(2);
+        dose.LastSentAt.Should().Be(SecondDue);
+        dose.Status.Should().Be(DoseStatus.Pending);
+        (await h.Outbox()).Should().BeEmpty("the dose is not missed yet");
+    }
+
+    [Fact] // RM-49
+    public async Task Missed_AfterTheSecondTimer_SetsStatusAndWritesExactlyOneDoseMissedRow()
+    {
+        var (h, cs) = await NewHarness();
+        await AddPatient(cs, PatientA, medicines: PanadolAndBrufen);
+        await h.RunOnce();
+        h.Clock.Now = SecondDue;
+        await h.RunOnce();
+
+        h.Clock.Now = MissedDue.AddSeconds(-1);
+        await h.RunOnce();
+        (await h.Doses()).Single().Status.Should().Be(DoseStatus.Pending);
+        (await h.Outbox()).Should().BeEmpty();
+
+        h.Clock.Now = MissedDue;
+        await h.RunOnce();
+        h.Clock.Now = MissedDue.AddHours(1);
+        await h.RunOnce();
+
+        var dose = (await h.Doses()).Single();
+        dose.Status.Should().Be(DoseStatus.Missed);
+        var row = (await h.Outbox()).Should().ContainSingle().Subject;
+        row.Topic.Should().Be(Topics.Doses);
+        row.Key.Should().Be(PatientA.ToString());
+        row.Type.Should().Be(nameof(DoseMissed));
+        row.SentAt.Should().BeNull();
+        row.CreatedAt.Should().Be(MissedDue);
+        var evt = JsonSerializer.Deserialize<DoseMissed>(row.Payload, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        evt.EventId.Should().Be(row.Id);
+        evt.OccurredAt.Should().Be(MissedDue);
+        evt.PatientId.Should().Be(PatientA);
+        evt.DoseId.Should().Be(dose.Id);
+        evt.ScheduledAt.Should().Be(Scheduled0800);
+        evt.Medicines.Should().Be("Brufen, Panadol 500mg");
+        h.Sender.Sent.Should().HaveCount(2, "Missed sends nothing to the patient");
+    }
+
+    [Fact] // RM-50
+    public async Task TicksRacing_ForTheSameDose_WriteOneDoseMissedEvent()
+    {
+        var (h, cs) = await NewHarness();
+        await AddPatient(cs, PatientA, medicines: PanadolAndBrufen);
+        await h.RunOnce();
+        h.Clock.Now = SecondDue;
+        await h.RunOnce();
+
+        h.Clock.Now = MissedDue;
+        await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => h.RunOnce()));
+
+        (await h.Doses()).Single().Status.Should().Be(DoseStatus.Missed);
+        (await h.Outbox()).Should().ContainSingle();
+    }
+
+    [Theory] // RM-51
+    [InlineData("Taken")]
+    [InlineData("Unwell")]
+    [InlineData("Late")]
+    public async Task ADoseThatIsNoLongerPending_IsNeverEscalated(string status)
+    {
+        var (h, cs) = await NewHarness();
+        await AddPatient(cs, PatientA, medicines: PanadolAndBrufen);
+        await h.RunOnce();
+        await h.SetDoseStatus(status);
+
+        foreach (var at in new[] { SecondDue, MissedDue, MissedDue.AddHours(3) })
+        {
+            h.Clock.Now = at;
+            await h.RunOnce();
+        }
+
+        h.Sender.Sent.Should().ContainSingle();
+        (await h.Doses()).Single().Status.Should().Be(status);
+        (await h.Outbox()).Should().BeEmpty();
+    }
+
+    [Theory] // RM-52
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OptedOutOrInactivePatient_IsNeverEscalated(bool optedOut)
+    {
+        var (h, cs) = await NewHarness();
+        await AddPatient(cs, PatientA, medicines: PanadolAndBrufen);
+        await h.RunOnce();
+        if (optedOut) await h.SetPatient(PatientA, optedOutAt: At0803.AddMinutes(1));
+        else await h.SetPatient(PatientA, active: false);
+
+        foreach (var at in new[] { SecondDue, MissedDue, MissedDue.AddHours(3) })
+        {
+            h.Clock.Now = at;
+            await h.RunOnce();
+        }
+
+        h.Sender.Sent.Should().ContainSingle();
+        var dose = (await h.Doses()).Single();
+        dose.Status.Should().Be(DoseStatus.Pending);
+        dose.RemindersSent.Should().Be(1);
+        (await h.Outbox()).Should().BeEmpty();
+    }
+
+    [Fact] // RM-53
+    public async Task SecondSendFails_KeepsRemindersSentAtOne_AndTheNextTickRetriesOnce()
+    {
+        var (h, cs) = await NewHarness();
+        await AddPatient(cs, PatientA, medicines: PanadolAndBrufen);
+        await h.RunOnce();
+        h.Sender.FailFor.Add(NumberA);
+
+        h.Clock.Now = SecondDue;
+        await h.RunOnce(expectedFailures: 1);
+        var afterFailure = (await h.Doses()).Single();
+        afterFailure.RemindersSent.Should().Be(1);
+        afterFailure.LastSentAt.Should().Be(At0803);
+
+        h.Sender.FailFor.Clear();
+        h.Clock.Now = SecondDue.AddSeconds(30);
+        await h.RunOnce();
+        await h.RunOnce();
+
+        h.Sender.Sent.Should().HaveCount(2);
+        var retried = (await h.Doses()).Single();
+        retried.RemindersSent.Should().Be(2);
+        retried.LastSentAt.Should().Be(SecondDue.AddSeconds(30));
+    }
+
+    [Fact] // RM-53
+    public async Task OneFailingSecondReminder_DoesNotBlockTheOtherDoseOrPatient()
+    {
+        var (h, cs) = await NewHarness();
+        await AddPatient(cs, PatientA, NumberA, "Ammi Jaan", medicines: [("Panadol", null, "08:00"), ("Brufen", null, "08:02")]);
+        await AddPatient(cs, PatientB, NumberB, "Abba Jee", medicines: [("Disprin", null, "08:00")]);
+        await h.RunOnce();
+        h.Sender.Sent.Should().HaveCount(3);
+        h.Sender.FailForMedicines.Add("Panadol");
+
+        h.Clock.Now = SecondDue;
+        await h.RunOnce(expectedFailures: 1);
+
+        h.Sender.Sent.Skip(3).Select(s => s.Template.BodyParameters[1]).Should().BeEquivalentTo("Brufen", "Disprin");
+        var doses = await h.Doses();
+        doses.Single(d => d.Medicines == "Panadol").RemindersSent.Should().Be(1);
+        doses.Single(d => d.Medicines == "Brufen").RemindersSent.Should().Be(2);
+        doses.Single(d => d.Medicines == "Disprin").RemindersSent.Should().Be(2);
+    }
+
+    [Fact] // RM-54
+    public async Task ShortTimers_FromOptions_MoveTheFollowUpForward()
+    {
+        var (h, cs) = await NewHarness();
+        h.SchedulerOptions = new ReminderSchedulerOptions { SecondReminderAfterMinutes = 2, MissedAfterSecondMinutes = 3 };
+        await AddPatient(cs, PatientA, medicines: PanadolAndBrufen);
+        await h.RunOnce();
+
+        h.Clock.Now = At0803.AddMinutes(2);
+        await h.RunOnce();
+        h.Sender.Sent.Should().HaveCount(2);
+        h.Clock.Now = At0803.AddMinutes(5);
+        await h.RunOnce();
+
+        (await h.Doses()).Single().Status.Should().Be(DoseStatus.Missed);
+        (await h.Outbox()).Should().ContainSingle();
+    }
+
+    [Fact] // RM-55
+    public async Task TheFollowUp_LogsNoNumberNameOrMedicine_ButTheDoseId()
+    {
+        var (h, cs) = await NewHarness();
+        await AddPatient(cs, PatientA, NumberA, "Ammi Jaan", medicines: PanadolAndBrufen);
+        await h.RunOnce();
+        h.Clock.Now = SecondDue;
+        await h.RunOnce();
+        h.Clock.Now = MissedDue;
+        await h.RunOnce();
+        h.Clock.Now = At0803.AddDays(1);
+        await h.RunOnce();
+        h.Sender.FailFor.Add(NumberA); // a failing second reminder is logged too
+        h.Clock.Now = SecondDue.AddDays(1);
+        await h.RunOnce(expectedFailures: 1);
+
+        var doseId = (await h.Doses()).First().Id;
+        h.Log.AllText.Should().Contain("Second dose reminder sent").And.Contain("Dose marked missed").And.Contain(doseId.ToString());
+        h.Log.AllText.Should().NotContain(NumberA).And.NotContain("Ammi").And.NotContain("Panadol").And.NotContain("Brufen");
+    }
+
+    [Fact] // RM-68: a timeout is not a shutdown; the tick goes on with the next patient
+    public async Task SecondReminderTimesOut_CountsAsFailure_AndTheNextPatientStillGetsHers()
+    {
+        var (h, cs) = await NewHarness();
+        await AddPatient(cs, PatientA, NumberA, "Ammi Jaan", medicines: PanadolAndBrufen);
+        await AddPatient(cs, PatientB, NumberB, "Abba Jee", medicines: [("Disprin", null, "08:00")]);
+        await h.RunOnce();
+        h.Sender.TimeoutFor.Add(NumberA);
+
+        h.Clock.Now = SecondDue;
+        await h.RunOnce(expectedFailures: 1);
+
+        h.Sender.Sent.Skip(2).Should().ContainSingle().Which.Number.Should().Be(NumberB);
+        var doses = await h.Doses();
+        doses.Single(d => d.PatientId == PatientA).RemindersSent.Should().Be(1, "the timed-out send is retried at the next tick");
+        doses.Single(d => d.PatientId == PatientB).RemindersSent.Should().Be(2);
+    }
+
+    [Fact] // RM-68: the first reminder timing out is handled the same way
+    public async Task FirstReminderTimesOut_CountsAsFailure_AndTheNextPatientStillGetsHers()
+    {
+        var (h, cs) = await NewHarness();
+        await AddPatient(cs, PatientA, NumberA, medicines: PanadolAndBrufen);
+        await AddPatient(cs, PatientB, NumberB, medicines: [("Disprin", null, "08:00")]);
+        h.Sender.TimeoutFor.Add(NumberA);
+
+        await h.RunOnce(expectedFailures: 1);
+
+        h.Sender.Sent.Should().ContainSingle().Which.Number.Should().Be(NumberB);
+    }
+
+    [Fact] // RM-69: after downtime a second reminder that is too late is not sent; the dose goes to Missed quietly
+    public async Task SecondReminder_MoreThanTheGraceLate_IsSkipped_AndTheDoseIsMissedWithoutAMessage()
+    {
+        var (h, cs) = await NewHarness();
+        await AddPatient(cs, PatientA, medicines: PanadolAndBrufen);
+        await h.RunOnce();
+
+        h.Clock.Now = SecondDue.AddMinutes(DoseEventStore.EscalationGraceMinutes); // 40 minutes after the first reminder
+        await h.RunOnce();
+
+        h.Sender.Sent.Should().ContainSingle("no second reminder, no message about Missed");
+        var dose = (await h.Doses()).Single();
+        dose.Status.Should().Be(DoseStatus.Missed);
+        dose.RemindersSent.Should().Be(1);
+        var row = (await h.Outbox()).Should().ContainSingle().Subject;
+        row.Type.Should().Be(nameof(DoseMissed));
+    }
+
+    [Fact] // RM-69: just inside the grace the second reminder is still sent
+    public async Task SecondReminder_JustInsideTheGrace_IsStillSent()
+    {
+        var (h, cs) = await NewHarness();
+        await AddPatient(cs, PatientA, medicines: PanadolAndBrufen);
+        await h.RunOnce();
+
+        h.Clock.Now = SecondDue.AddMinutes(DoseEventStore.EscalationGraceMinutes).AddSeconds(-1);
+        await h.RunOnce();
+
+        h.Sender.Sent.Should().HaveCount(2);
+        (await h.Doses()).Single().Status.Should().Be(DoseStatus.Pending);
+        (await h.Outbox()).Should().BeEmpty();
+    }
+
+    [Fact] // RM-70: a reply that lands between "find" and "mark missed" wins
+    public async Task ReplyBetweenFindAndMarkMissed_BeatsMissed_AndWritesNoEvent()
+    {
+        var (h, cs) = await NewHarness();
+        await AddPatient(cs, PatientA, medicines: PanadolAndBrufen);
+        await h.RunOnce();
+        h.Clock.Now = SecondDue;
+        await h.RunOnce();
+        h.Clock.Now = MissedDue;
+
+        await using var db = PostgresFixture.CreateContext(cs);
+        var store = new DoseEventStore(db, h.Clock);
+        var found = await store.FindDosesToMarkMissedAsync(PatientA, 30, 30, CancellationToken.None);
+        await h.SetDoseStatus(DoseStatus.Taken); // the patient answers right now
+
+        var marked = await store.MarkMissedAsync(found.Should().ContainSingle().Subject, CancellationToken.None);
+
+        marked.Should().BeFalse();
+        (await h.Doses()).Single().Status.Should().Be(DoseStatus.Taken);
+        (await h.Outbox()).Should().BeEmpty();
     }
 }

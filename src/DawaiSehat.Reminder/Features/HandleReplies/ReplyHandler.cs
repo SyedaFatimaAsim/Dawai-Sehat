@@ -1,7 +1,9 @@
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
+using DawaiSehat.Contracts;
 using DawaiSehat.Reminder.Data;
+using DawaiSehat.Reminder.Data.Outbox;
 using DawaiSehat.Reminder.Domain;
 using DawaiSehat.Reminder.Features.ReceiveReplies;
 using DawaiSehat.Reminder.Messaging.Interfaces;
@@ -17,7 +19,8 @@ namespace DawaiSehat.Reminder.Features.HandleReplies;
 /// - SAFETY FIRST: a reply that reads as unwell ALWAYS gets the fixed safety message. It does not depend on a pending
 ///   dose, the dose status, an opt-out, IsActive or how old the message is. Marking the dose Unwell is best effort
 ///   (only for an active, not opted-out patient); if that update fails, the error type is logged and the message is still sent.
-///   The send is tried twice before giving up.
+///   The send is tried twice before giving up. After it (also when it failed) one PatientUnwell event is written to the
+///   outbox, best effort: if that write fails the error type is logged and nothing else changes.
 /// - STOP is checked on the whole message only ("stop", any case, spaces, surrounding punctuation or emoji are ok).
 ///   Only an active patient can opt out. It sets opted_out_at once, sends a fixed confirmation (also tried twice)
 ///   and does nothing else. STOP twice is fine: the date is kept, the confirmation is sent again.
@@ -77,7 +80,15 @@ public class ReplyHandler(
         if (intent == ReplyIntent.Unwell)
         {
             if (canChangeDoses) await TryMarkUnwellAsync(patient.Id, at, cancellationToken);
-            await SendTwiceAsync(patient, ReplyTexts.Unwell, cancellationToken);
+            try
+            {
+                await SendTwiceAsync(patient, ReplyTexts.Unwell, cancellationToken);
+            }
+            finally
+            {
+                // After the safety message, and also when both sends failed: the caregiver should still hear about it.
+                await TryWriteUnwellEventAsync(patient.Id, now);
+            }
             return;
         }
 
@@ -140,8 +151,13 @@ public class ReplyHandler(
         {
             await sender.SendMessageAsync(patient.WhatsappNumber, text);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            // A timeout (TaskCanceledException while the token is NOT cancelled) lands here too: the second try must happen.
             logger.LogError("Send failed, trying once more: patient {PatientId}, {ErrorType}", patient.Id, ex.GetType().Name);
             await sender.SendMessageAsync(patient.WhatsappNumber, text);
         }
@@ -156,9 +172,32 @@ public class ReplyHandler(
             if (doseId is not null)
                 await ChangeStatusAsync(doseId.Value, DoseStatus.Unwell, nameof(ReplyIntent.Unwell), at, "", cancellationToken);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
         {
             logger.LogError("Marking dose unwell failed: patient {PatientId}, {ErrorType}", patientId, ex.GetType().Name);
+        }
+    }
+
+    // Best effort, like marking the dose: the patient already got the safety message, so a database problem here only
+    // means the caregiver is not alerted. Logged by error type. One event per processed message (the webhook
+    // store already drops a message that Meta delivers twice).
+    private async Task TryWriteUnwellEventAsync(Guid patientId, DateTimeOffset now)
+    {
+        try
+        {
+            OutboxWriter.Add(db, new PatientUnwell(Guid.CreateVersion7(), now, patientId));
+            // CancellationToken.None on purpose: this runs in a finally after the safety message, and the alert must be
+            // written even if the request is being cancelled. Any exception (also a timeout) is logged below.
+            await db.SaveChangesAsync(CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            db.ChangeTracker.Clear(); // a failed row must not be retried by a later SaveChanges
+            logger.LogError("Writing the unwell event failed: patient {PatientId}, {ErrorType}", patientId, ex.GetType().Name);
         }
     }
 

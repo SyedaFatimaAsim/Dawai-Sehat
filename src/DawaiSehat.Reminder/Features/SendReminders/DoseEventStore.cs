@@ -1,10 +1,15 @@
+using DawaiSehat.Contracts;
 using DawaiSehat.Reminder.Data;
+using DawaiSehat.Reminder.Data.Outbox;
 using Microsoft.EntityFrameworkCore;
 
 namespace DawaiSehat.Reminder.Features.SendReminders;
 
 /// <summary>What the scheduler needs to know about a dose row before it sends.</summary>
 public record DoseToSend(Guid Id, string Medicines, bool NeedsReminder);
+
+/// <summary>A pending dose that is waiting for its second reminder or for the Missed mark. Medicines come from the dose row.</summary>
+public record DoseToEscalate(Guid Id, Guid PatientId, DateTimeOffset ScheduledAt, string Medicines);
 
 /// <summary>All database work of the scheduler for the dose_events table.</summary>
 public class DoseEventStore(ReminderDbContext db, TimeProvider clock)
@@ -43,5 +48,94 @@ public class DoseEventStore(ReminderDbContext db, TimeProvider clock)
             .ExecuteUpdateAsync(set => set
                 .SetProperty(d => d.RemindersSent, d => d.RemindersSent + 1)
                 .SetProperty(d => d.LastSentAt, now), cancellationToken);
+    }
+
+    /// <summary>
+    /// How many minutes beyond the configured second-reminder timer a second reminder may still be sent.
+    /// After downtime a dose past this is not reminded late: it goes to Missed without a message to the patient.
+    /// </summary>
+    public const int EscalationGraceMinutes = 10;
+
+    /// <summary>
+    /// Pending doses of this patient that got exactly one reminder, at least <paramref name="afterMinutes"/> ago but not
+    /// more than <paramref name="afterMinutes"/> + <see cref="EscalationGraceMinutes"/> ago. Oldest first.
+    /// </summary>
+    public Task<List<DoseToEscalate>> FindDosesForSecondReminderAsync(Guid patientId, int afterMinutes, CancellationToken cancellationToken)
+    {
+        var now = clock.GetUtcNow().ToUniversalTime();
+        var olderThan = now.AddMinutes(-afterMinutes);
+        var newerThan = now.AddMinutes(-(afterMinutes + EscalationGraceMinutes));
+        return db.DoseEvents.AsNoTracking()
+            .Where(d => d.PatientId == patientId && d.Status == DoseStatus.Pending
+                        && d.RemindersSent == 1 && d.LastSentAt <= olderThan && d.LastSentAt > newerThan)
+            .OrderBy(d => d.ScheduledAt)
+            .Select(d => new DoseToEscalate(d.Id, d.PatientId, d.ScheduledAt, d.Medicines))
+            .ToListAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Pending doses of this patient that are ready for Missed, oldest first:
+    /// (a) two reminders, the last one at least <paramref name="missedAfterMinutes"/> ago, or
+    /// (b) one reminder that is older than <paramref name="secondReminderAfterMinutes"/> + <see cref="EscalationGraceMinutes"/>
+    ///     (the second reminder was too late to send, for example after downtime): Missed without another message.
+    /// </summary>
+    public Task<List<DoseToEscalate>> FindDosesToMarkMissedAsync(Guid patientId, int secondReminderAfterMinutes, int missedAfterMinutes,
+        CancellationToken cancellationToken)
+    {
+        var now = clock.GetUtcNow().ToUniversalTime();
+        var afterSecond = now.AddMinutes(-missedAfterMinutes);
+        var tooLateForSecond = now.AddMinutes(-(secondReminderAfterMinutes + EscalationGraceMinutes));
+        return db.DoseEvents.AsNoTracking()
+            .Where(d => d.PatientId == patientId && d.Status == DoseStatus.Pending
+                        && ((d.RemindersSent == 2 && d.LastSentAt <= afterSecond)
+                            || (d.RemindersSent == 1 && d.LastSentAt <= tooLateForSecond)))
+            .OrderBy(d => d.ScheduledAt)
+            .Select(d => new DoseToEscalate(d.Id, d.PatientId, d.ScheduledAt, d.Medicines))
+            .ToListAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Called AFTER the second reminder was sent. "WHERE reminders_sent = 1" does NOT make a racing send safe: two ticks
+    /// that run at the same moment would both send the message, and only the count stays at 2. This is safe only because
+    /// there is a single Reminder instance and ticks run one after the other (a Redis lock is the follow-up).
+    /// If the send failed this is not called, reminders_sent stays 1 and the next tick tries again (inside the grace).
+    /// </summary>
+    public Task MarkSecondReminderSentAsync(Guid doseId, CancellationToken cancellationToken)
+    {
+        var now = clock.GetUtcNow().ToUniversalTime();
+        return db.DoseEvents.Where(d => d.Id == doseId && d.Status == DoseStatus.Pending && d.RemindersSent == 1)
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(d => d.RemindersSent, 2)
+                .SetProperty(d => d.LastSentAt, now), cancellationToken);
+    }
+
+    /// <summary>
+    /// Marks the dose Missed and writes the DoseMissed outbox row in ONE transaction.
+    /// "UPDATE ... WHERE status = 'Pending'" has one winner: only the tick that changed the row writes the event,
+    /// so there is exactly one event per dose, and a patient reply that arrived a moment earlier wins over us.
+    /// Returns true when this call marked the dose.
+    /// </summary>
+    public async Task<bool> MarkMissedAsync(DoseToEscalate dose, CancellationToken cancellationToken)
+    {
+        var now = clock.GetUtcNow().ToUniversalTime();
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+
+        var changed = await db.DoseEvents.Where(d => d.Id == dose.Id && d.Status == DoseStatus.Pending)
+            .ExecuteUpdateAsync(set => set.SetProperty(d => d.Status, DoseStatus.Missed), cancellationToken);
+        if (changed != 1) return false; // nothing written; the transaction is rolled back on dispose
+
+        try
+        {
+            OutboxWriter.Add(db, new DoseMissed(Guid.CreateVersion7(), now, dose.PatientId, dose.Id, dose.ScheduledAt, dose.Medicines));
+            await db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return true;
+        }
+        catch
+        {
+            // The outbox row must not stay in the change tracker: the next SaveChanges of this scope would try it again.
+            db.ChangeTracker.Clear();
+            throw;
+        }
     }
 }

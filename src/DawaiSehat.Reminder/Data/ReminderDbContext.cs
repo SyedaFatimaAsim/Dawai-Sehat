@@ -1,3 +1,4 @@
+using DawaiSehat.Reminder.Data.Outbox;
 using Microsoft.EntityFrameworkCore;
 
 namespace DawaiSehat.Reminder.Data;
@@ -12,11 +13,13 @@ public class ReminderDbContext(DbContextOptions<ReminderDbContext> options) : Db
     public DbSet<ScheduleVersionRow> ScheduleVersions => Set<ScheduleVersionRow>();
     public DbSet<ProcessedEventRow> ProcessedEvents => Set<ProcessedEventRow>();
     public DbSet<DoseEventRow> DoseEvents => Set<DoseEventRow>();
+    public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         ConfigureSyncTables(modelBuilder);
         ConfigureDoseEvents(modelBuilder);
+        ConfigureOutbox(modelBuilder);
 
         // snake_case names, as the architecture asks. Written out by hand: the table is small.
         modelBuilder.Entity<InboundMessageRow>(e =>
@@ -88,6 +91,27 @@ public class ReminderDbContext(DbContextOptions<ReminderDbContext> options) : Db
             e.HasKey(x => x.EventId);
             e.Property(x => x.EventId).HasColumnName("event_id").ValueGeneratedNever();
             e.Property(x => x.ProcessedAt).HasColumnName("processed_at");
+        });
+    }
+
+    // Same table shape as Care's outbox (copied on purpose: services share no code except Contracts).
+    private static void ConfigureOutbox(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<OutboxMessage>(e =>
+        {
+            e.ToTable("outbox_messages");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).HasColumnName("id").ValueGeneratedNever();
+            e.Property(x => x.Topic).HasColumnName("topic").HasMaxLength(100).IsRequired();
+            e.Property(x => x.Key).HasColumnName("key").HasMaxLength(100).IsRequired();
+            e.Property(x => x.Type).HasColumnName("type").HasMaxLength(100).IsRequired();
+            e.Property(x => x.Payload).HasColumnName("payload").HasColumnType("jsonb").IsRequired();
+            e.Property(x => x.CreatedAt).HasColumnName("created_at");
+            e.Property(x => x.SentAt).HasColumnName("sent_at");
+            e.Property(x => x.Attempts).HasColumnName("attempts");
+
+            // The publisher only looks for unsent rows, oldest first. A partial index keeps it small: sent rows are not in it.
+            e.HasIndex(x => x.CreatedAt).HasFilter("sent_at IS NULL").HasDatabaseName("ix_outbox_messages_unsent");
         });
     }
 

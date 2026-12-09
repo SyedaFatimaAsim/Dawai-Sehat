@@ -8,7 +8,11 @@ using Microsoft.Extensions.Options;
 namespace DawaiSehat.Reminder.Features.SendReminders;
 
 /// <summary>What one tick did: reminders sent, and doses or patients that failed or were skipped for bad data.</summary>
-public readonly record struct TickResult(int Sent, int Failed);
+/// <remarks>Sent counts first and second reminders. Missed counts doses marked Missed in this tick.</remarks>
+public readonly record struct TickResult(int Sent, int Failed, int Missed = 0)
+{
+    public static TickResult operator +(TickResult a, TickResult b) => new(a.Sent + b.Sent, a.Failed + b.Failed, a.Missed + b.Missed);
+}
 
 /// <summary>
 /// Background job. Every tick (30 seconds by default) it asks: "which doses are due right now?", creates ONE dose row
@@ -19,6 +23,9 @@ public readonly record struct TickResult(int Sent, int Failed);
 /// - A failed send leaves reminders_sent = 0, so the next tick tries again until the 10 minute grace window ends.
 /// - One failing dose never stops the patient's other doses, and one bad patient never stops the other patients.
 /// - Patients are handled one after the other: a slow sender delays the patients behind it.
+/// - Follow-up (EscalatePatientAsync): one second reminder after SecondReminderAfterMinutes without an answer, then Missed (and a
+///   DoseMissed outbox event in the same transaction) after MissedAfterSecondMinutes. Opted-out and inactive patients are never escalated.
+    ///   After downtime a second reminder is sent only within EscalationGraceMinutes (10) of its due time; a later dose goes to Missed without a message.
 /// - Assumes ONE Reminder instance. With several, two could send at the same moment; a Redis lock is the follow-up.
 /// - Logs only counts, patient ids and dose ids. Never numbers, names or medicine names.
 /// </summary>
@@ -89,12 +96,14 @@ public class ReminderScheduler(
         var total = new TickResult(0, 0);
         foreach (var patient in patients)
         {
-            var result = await RemindPatientAsync(scope.ServiceProvider, patient, schedulesByPatient[patient.Id], now, cancellationToken);
-            total = new TickResult(total.Sent + result.Sent, total.Failed + result.Failed);
+            total += await RemindPatientAsync(scope.ServiceProvider, patient, schedulesByPatient[patient.Id], now, cancellationToken);
+            total += await EscalatePatientAsync(scope.ServiceProvider, patient, cancellationToken);
         }
 
         if (total.Sent > 0)
             logger.LogInformation("Reminder tick: {Count} reminders sent", total.Sent);
+        if (total.Missed > 0)
+            logger.LogInformation("Reminder tick: {Count} doses marked missed", total.Missed);
         if (total.Failed > 0)
             logger.LogWarning("Reminder tick: {Count} failures", total.Failed);
 
@@ -162,6 +171,80 @@ public class ReminderScheduler(
         }
 
         return new TickResult(sent, failed);
+    }
+
+    /// <summary>
+    /// The follow-up for one patient who did not answer (only active, not opted-out patients get here):
+    /// 1. one reminder and no answer for SecondReminderAfterMinutes: send the second reminder once (reminders_sent = 2);
+    /// 2. two reminders and no answer for MissedAfterSecondMinutes: mark the dose Missed and write the DoseMissed event.
+    /// Does not need the schedule or the time zone: everything comes from the dose row.
+    /// A failing dose is counted and logged (ids and error type only); the next dose still gets its turn.
+    /// </summary>
+    private async Task<TickResult> EscalatePatientAsync(IServiceProvider services, PatientRow patient, CancellationToken cancellationToken)
+    {
+        var store = services.GetRequiredService<DoseEventStore>();
+        var sender = services.GetRequiredService<IWhatsappSender>();
+        var templates = services.GetRequiredService<WhatsappTemplates>();
+        var timers = options.Value;
+
+        var result = new TickResult(0, 0);
+        try
+        {
+            foreach (var dose in await store.FindDosesForSecondReminderAsync(patient.Id, timers.SecondReminderAfterMinutes, cancellationToken))
+            {
+                try
+                {
+                    var template = templates.DoseReminder(patient.Name, dose.Medicines);
+                    await sender.SendTemplateAsync(patient.WhatsappNumber, template);
+                    await store.MarkSecondReminderSentAsync(dose.Id, cancellationToken);
+
+                    logger.LogInformation("Second dose reminder sent: dose {DoseId}", dose.Id);
+                    result += new TickResult(1, 0);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    logger.LogError("Second reminder failed for patient {PatientId}, dose {DoseId}: {ErrorType}",
+                        patient.Id, dose.Id, ex.GetType().Name);
+                    result += new TickResult(0, 1);
+                }
+            }
+
+            foreach (var dose in await store.FindDosesToMarkMissedAsync(patient.Id, timers.SecondReminderAfterMinutes, timers.MissedAfterSecondMinutes, cancellationToken))
+            {
+                try
+                {
+                    if (!await store.MarkMissedAsync(dose, cancellationToken)) continue;
+
+                    logger.LogInformation("Dose marked missed: dose {DoseId}", dose.Id);
+                    result += new TickResult(0, 0, 1);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    logger.LogError("Marking dose missed failed for patient {PatientId}, dose {DoseId}: {ErrorType}",
+                        patient.Id, dose.Id, ex.GetType().Name);
+                    result += new TickResult(0, 1);
+                }
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogError("Escalation failed for patient {PatientId}: {ErrorType}", patient.Id, ex.GetType().Name);
+            result += new TickResult(0, 1);
+        }
+
+        return result;
     }
 
     private bool TryFindZone(PatientRow patient, out TimeZoneInfo zone)

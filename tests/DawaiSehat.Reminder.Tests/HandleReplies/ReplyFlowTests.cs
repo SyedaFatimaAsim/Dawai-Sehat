@@ -1,7 +1,9 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Text;
+using DawaiSehat.Contracts;
 using DawaiSehat.Reminder.Data;
+using DawaiSehat.Reminder.Data.Outbox;
 using DawaiSehat.Reminder.Features.HandleReplies;
 using DawaiSehat.Reminder.Features.ReceiveReplies;
 using DawaiSehat.Reminder.Features.SendReminders;
@@ -13,13 +15,15 @@ using FluentAssertions;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using static DawaiSehat.Reminder.Tests.SyncSchedules.Events;
 
 namespace DawaiSehat.Reminder.Tests.HandleReplies;
 
-// Test plan: RM-33 to RM-46. The whole path: signed POST /webhook -> real PostgreSQL (Docker must be running)
+// Test plan: RM-33 to RM-46, RM-62 to RM-67. The whole path: signed POST /webhook -> real PostgreSQL (Docker must be running)
 // -> reply handler -> dose row. Fixed clock and a recording sender: no real WhatsApp, no real waiting.
 [Collection("postgres")]
 [Trait("Category", "Integration")]
@@ -50,10 +54,18 @@ public class ReplyFlowTests(PostgresFixture postgres) : IAsyncLifetime
         /// <summary>The next this-many sends fail, then sends work again.</summary>
         public int FailNext { get; set; }
 
+        /// <summary>The next this-many sends time out (TaskCanceledException, like an HttpClient timeout), then sends work again.</summary>
+        public int TimeoutNext { get; set; }
+
+        /// <summary>Runs when a send succeeds (a test can cancel the request here).</summary>
+        public Action? AfterSuccessfulSend { get; set; }
+
         public Task SendMessageAsync(string phoneNumber, string message)
         {
+            if (TimeoutNext-- > 0) throw new TaskCanceledException("The request timed out");
             if (Fail || FailNext-- > 0) throw new HttpRequestException("Meta says no for " + phoneNumber);
             Messages.Enqueue((phoneNumber, message));
+            AfterSuccessfulSend?.Invoke();
             return Task.CompletedTask;
         }
 
@@ -96,6 +108,11 @@ public class ReplyFlowTests(PostgresFixture postgres) : IAsyncLifetime
             b.UseSetting("Reminder:TickSeconds", "3600"); // the scheduler must not interfere
             b.ConfigureServices(s =>
             {
+                // Removes ALL hosted services of the Reminder app (the ReminderScheduler, which would run a tick at start-up
+                // with the fixed clock and change the doses these tests prepare, and also the Kafka consumer and the outbox
+                // publisher if they were registered; they are off here without ConnectionStrings:kafka anyway).
+                // Tests call RunSchedulerOnce themselves.
+                s.RemoveAll<IHostedService>();
                 s.AddLogging(l => l.AddProvider(_logs));
                 s.AddSingleton<TimeProvider>(_clock);
                 s.AddSingleton<IWhatsappSender>(_sender);
@@ -148,6 +165,12 @@ public class ReplyFlowTests(PostgresFixture postgres) : IAsyncLifetime
         return await db.Patients.AsNoTracking().SingleAsync(p => p.Id == id);
     }
 
+    private async Task<List<OutboxMessage>> Outbox()
+    {
+        await using var db = PostgresFixture.CreateContext(_cs);
+        return await db.OutboxMessages.AsNoTracking().OrderBy(m => m.CreatedAt).ToListAsync();
+    }
+
     private async Task<int> StoredMessages()
     {
         await using var db = PostgresFixture.CreateContext(_cs);
@@ -170,7 +193,9 @@ public class ReplyFlowTests(PostgresFixture postgres) : IAsyncLifetime
     private async Task Say(string text, string id = "wamid.R1", DateTimeOffset? sentAt = null)
     {
         var response = await Post(TextPayload(id, text, sentAt));
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK,
+            $"the webhook answered {(int)response.StatusCode} {response.StatusCode} with body '{body}'; app log:\n{_logs.AllText}");
     }
 
     private static readonly DateTimeOffset Dose1000 = Now.AddMinutes(-30);
@@ -653,5 +678,120 @@ public class ReplyFlowTests(PostgresFixture postgres) : IAsyncLifetime
             Options.Create(new ReminderSchedulerOptions()), Microsoft.Extensions.Logging.Abstractions.NullLogger<ReminderScheduler>.Instance);
         var result = await scheduler.RunOnceAsync(CancellationToken.None);
         result.Failed.Should().Be(0);
+    }
+
+    [Fact] // RM-62
+    public async Task Unwell_WritesOnePatientUnwellEvent_EvenWithNoPendingDose()
+    {
+        await AddPatient(PatientA);
+
+        await Say("seene mein dard hai");
+
+        _sender.Messages.Should().ContainSingle().Which.Text.Should().Be(ReplyTexts.Unwell);
+        var row = (await Outbox()).Should().ContainSingle().Subject;
+        row.Topic.Should().Be(Topics.Doses);
+        row.Key.Should().Be(PatientA.ToString());
+        row.Type.Should().Be(nameof(PatientUnwell));
+        row.SentAt.Should().BeNull();
+        row.CreatedAt.Should().Be(Now);
+        var evt = System.Text.Json.JsonSerializer.Deserialize<PatientUnwell>(row.Payload,
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
+        evt.Should().Be(new PatientUnwell(row.Id, Now, PatientA));
+        row.Payload.Should().NotContain("seene").And.NotContain(Number);
+    }
+
+    [Fact] // RM-62: one event per processed message; the same Meta message delivered twice is processed once
+    public async Task Unwell_TwoMessages_TwoEvents_ButTheSameMessageDeliveredTwice_OneEvent()
+    {
+        await AddPatient(PatientA);
+
+        await Say("seene mein dard hai", id: "wamid.U1");
+        await Say("seene mein dard hai", id: "wamid.U1");
+        (await Outbox()).Should().ContainSingle();
+
+        await Say("tabiyat kharab hai", id: "wamid.U2");
+        (await Outbox()).Should().HaveCount(2);
+    }
+
+    [Fact] // RM-62: no event for other intents, and none for an unknown sender
+    public async Task OtherReplies_AndUnknownSenders_WriteNoEvent()
+    {
+        await AddPatient(PatientA);
+        await AddDose(PatientA, Dose1000);
+
+        await Say("le li", id: "wamid.O1");
+        await Post(MetaPayloads.Text("wamid.O2", "seene mein dard hai", from: "920000000099", timestamp: Now.ToUnixTimeSeconds()));
+
+        (await Outbox()).Should().BeEmpty();
+    }
+
+    [Fact] // RM-63: the safety message never depends on the outbox
+    public async Task Unwell_WhenTheOutboxWriteFails_StillSendsTheSafetyMessage_AndLogsOnlyTheErrorType()
+    {
+        await AddPatient(PatientA);
+        await using (var db = PostgresFixture.CreateContext(_cs))
+            await db.Database.ExecuteSqlRawAsync("DROP TABLE outbox_messages");
+
+        await Say("seene mein dard hai");
+
+        _sender.Messages.Should().ContainSingle().Which.Text.Should().Be(ReplyTexts.Unwell);
+        _logs.AllText.Should().Contain("Writing the unwell event failed").And.Contain(PatientA.ToString());
+        _logs.AllText.Should().NotContain(Number).And.NotContain("Ammi").And.NotContain("seene");
+    }
+
+    [Fact] // RM-64: the event is also written for an opted-out patient (safety first)
+    public async Task Unwell_FromAnOptedOutPatient_StillWritesTheEvent()
+    {
+        await AddPatient(PatientA, optedOutAt: Now.AddDays(-1));
+
+        await Say("seene mein dard hai");
+
+        _sender.Messages.Should().ContainSingle().Which.Text.Should().Be(ReplyTexts.Unwell);
+        (await Outbox()).Should().ContainSingle();
+    }
+
+    [Fact] // RM-65: both safety sends fail, the caregiver is still told
+    public async Task Unwell_WhenBothSafetySendsFail_StillWritesTheEvent()
+    {
+        await AddPatient(PatientA);
+        _sender.Fail = true;
+
+        await Say("seene mein dard hai");
+
+        (await Outbox()).Should().ContainSingle();
+    }
+
+    // ---- timeouts and cancellation (RM-66, RM-67) --------------------------------------------------
+
+    private static InboundMessage Unwell(string id = "wamid.T1") =>
+        new(id, Number, InboundMessageType.Text, "seene mein dard hai", null, Now, Now);
+
+    [Fact] // RM-66: an HttpClient timeout is a TaskCanceledException while our token is NOT cancelled
+    public async Task Unwell_WhenTheFirstSafetySendTimesOut_TheSecondAttemptStillHappens()
+    {
+        await AddPatient(PatientA);
+        _sender.TimeoutNext = 1;
+        await using var db = PostgresFixture.CreateContext(_cs);
+        var handler = new ReplyHandler(db, _sender, _clock, Microsoft.Extensions.Logging.Abstractions.NullLogger<ReplyHandler>.Instance);
+
+        await handler.HandleAsync(Unwell(), CancellationToken.None);
+
+        _sender.Messages.Should().ContainSingle().Which.Text.Should().Be(ReplyTexts.Unwell);
+        (await Outbox()).Should().ContainSingle();
+    }
+
+    [Fact] // RM-67: the alert row is written even when the request is cancelled after the safety message
+    public async Task Unwell_WhenTheRequestIsCancelledAfterTheSafetyMessage_TheEventIsStillWritten()
+    {
+        await AddPatient(PatientA);
+        using var cts = new CancellationTokenSource();
+        _sender.AfterSuccessfulSend = cts.Cancel;
+        await using var db = PostgresFixture.CreateContext(_cs);
+        var handler = new ReplyHandler(db, _sender, _clock, Microsoft.Extensions.Logging.Abstractions.NullLogger<ReplyHandler>.Instance);
+
+        await handler.HandleAsync(Unwell(), cts.Token);
+
+        _sender.Messages.Should().ContainSingle();
+        (await Outbox()).Should().ContainSingle();
     }
 }
