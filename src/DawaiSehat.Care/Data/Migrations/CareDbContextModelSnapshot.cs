@@ -73,6 +73,22 @@ namespace DawaiSehat.Care.Data.Migrations
                     b.ToTable("outbox_messages", (string)null);
                 });
 
+            modelBuilder.Entity("DawaiSehat.Care.Data.ProcessedEvent", b =>
+                {
+                    b.Property<Guid>("EventId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("event_id");
+
+                    b.Property<DateTimeOffset>("ProcessedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("processed_at");
+
+                    b.HasKey("EventId");
+
+                    b.ToTable("processed_events", (string)null);
+                });
+
             modelBuilder.Entity("DawaiSehat.Care.Domain.Caregiver", b =>
                 {
                     b.Property<Guid>("Id")
@@ -164,6 +180,85 @@ namespace DawaiSehat.Care.Data.Migrations
                         .HasDatabaseName("UserNameIndex");
 
                     b.ToTable("caregivers", (string)null);
+                });
+
+            modelBuilder.Entity("DawaiSehat.Care.Domain.CaregiverAlert", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("CaregiverId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("caregiver_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid?>("DoseId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("dose_id");
+
+                    b.Property<string>("Medicines")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("medicines");
+
+                    b.Property<Guid>("PatientId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("patient_id");
+
+                    b.Property<DateTimeOffset?>("ScheduledAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("scheduled_at");
+
+                    b.Property<DateTimeOffset?>("SeenAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("seen_at");
+
+                    b.Property<Guid>("SourceEventId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("source_event_id");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasColumnName("type");
+
+                    b.Property<int>("WhatsappAttempts")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("whatsapp_attempts");
+
+                    b.Property<DateTimeOffset?>("WhatsappSentAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("whatsapp_sent_at");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedAt")
+                        .HasDatabaseName("ix_caregiver_alerts_unsent")
+                        .HasFilter("whatsapp_sent_at IS NULL");
+
+                    b.HasIndex("PatientId")
+                        .HasDatabaseName("ix_caregiver_alerts_patient_id");
+
+                    b.HasIndex("SourceEventId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_caregiver_alerts_source_event_id");
+
+                    b.HasIndex("CaregiverId", "CreatedAt")
+                        .IsDescending(false, true)
+                        .HasDatabaseName("ix_caregiver_alerts_caregiver_created");
+
+                    b.ToTable("caregiver_alerts", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_caregiver_alerts_type", "type IN ('Missed', 'Unwell')");
+                        });
                 });
 
             modelBuilder.Entity("DawaiSehat.Care.Domain.Medication", b =>
@@ -386,6 +481,21 @@ namespace DawaiSehat.Care.Data.Migrations
                     b.HasKey("UserId", "LoginProvider", "Name");
 
                     b.ToTable("caregiver_tokens", (string)null);
+                });
+
+            modelBuilder.Entity("DawaiSehat.Care.Domain.CaregiverAlert", b =>
+                {
+                    b.HasOne("DawaiSehat.Care.Domain.Caregiver", null)
+                        .WithMany()
+                        .HasForeignKey("CaregiverId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("DawaiSehat.Care.Domain.Patient", null)
+                        .WithMany()
+                        .HasForeignKey("PatientId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("DawaiSehat.Care.Domain.Medication", b =>
