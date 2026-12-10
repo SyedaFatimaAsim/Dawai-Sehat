@@ -18,6 +18,8 @@ public class CareDbContext(DbContextOptions<CareDbContext> options)
     public DbSet<Medication> Medications => Set<Medication>();
     public DbSet<MedicationSchedule> MedicationSchedules => Set<MedicationSchedule>();
     public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
+    public DbSet<CaregiverAlert> CaregiverAlerts => Set<CaregiverAlert>();
+    public DbSet<ProcessedEvent> ProcessedEvents => Set<ProcessedEvent>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -101,6 +103,34 @@ public class CareDbContext(DbContextOptions<CareDbContext> options)
 
             // The publisher only looks for unsent rows, oldest first. A partial index keeps it small: sent rows are not in it.
             e.HasIndex(x => x.CreatedAt).HasFilter("sent_at IS NULL").HasDatabaseName("ix_outbox_messages_unsent");
+        });
+        modelBuilder.Entity<CaregiverAlert>(e =>
+        {
+            e.ToTable("caregiver_alerts", t =>
+                t.HasCheckConstraint("ck_caregiver_alerts_type", $"type IN ('{AlertType.Missed}', '{AlertType.Unwell}')"));
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Type).HasMaxLength(10).IsRequired();
+            e.Property(x => x.Medicines).HasMaxLength(CaregiverAlert.MaxMedicinesLength);
+            e.Property(x => x.WhatsappAttempts).HasDefaultValue(0);
+
+            // Restrict: alerts are health information, never deleted silently with a caregiver or patient.
+            e.HasOne<Caregiver>().WithMany().HasForeignKey(x => x.CaregiverId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<Patient>().WithMany().HasForeignKey(x => x.PatientId).OnDelete(DeleteBehavior.Restrict);
+
+            // One Kafka event never makes two alerts, even if the processed_events check were ever bypassed.
+            e.HasIndex(x => x.SourceEventId).IsUnique().HasDatabaseName("ux_caregiver_alerts_source_event_id");
+            // The dashboard list: one caregiver's alerts, newest first.
+            e.HasIndex(x => new { x.CaregiverId, x.CreatedAt }).IsDescending(false, true)
+                .HasDatabaseName("ix_caregiver_alerts_caregiver_created");
+            // The WhatsApp retry job only looks for alerts that are not sent yet. A partial index keeps it small.
+            e.HasIndex(x => x.CreatedAt).HasFilter("whatsapp_sent_at IS NULL").HasDatabaseName("ix_caregiver_alerts_unsent");
+            // The patient foreign key (PostgreSQL does not index it by itself).
+            e.HasIndex(x => x.PatientId).HasDatabaseName("ix_caregiver_alerts_patient_id");
+        });
+        modelBuilder.Entity<ProcessedEvent>(e =>
+        {
+            e.ToTable("processed_events");
+            e.HasKey(x => x.EventId);
         });
         modelBuilder.Entity<IdentityUserClaim<Guid>>().ToTable("caregiver_claims");
         modelBuilder.Entity<IdentityUserLogin<Guid>>().ToTable("caregiver_logins");

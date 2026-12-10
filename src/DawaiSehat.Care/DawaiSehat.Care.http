@@ -143,3 +143,22 @@ Authorization: Bearer {{token}}
 # Delete a medicine and its times (204). Put a medicine id from the list here.
 DELETE {{host}}/patients/PASTE_PATIENT_ID/medications/PASTE_MEDICINE_ID
 Authorization: Bearer {{token}}
+
+
+###
+
+# Caregiver alerts (missed dose, unwell), newest first. Only your own patients' alerts. Optional: ?unseenOnly=true&take=20 (max 100).
+GET {{host}}/alerts
+Authorization: Bearer {{token}}
+
+###
+
+# Only the alerts you have not marked as seen.
+GET {{host}}/alerts?unseenOnly=true
+Authorization: Bearer {{token}}
+
+###
+
+# Mark an alert as seen (204; calling it again is fine). Put an alert id from the list here. Another caregiver's alert gives 404.
+POST {{host}}/alerts/PASTE_ALERT_ID/seen
+Authorization: Bearer {{token}}

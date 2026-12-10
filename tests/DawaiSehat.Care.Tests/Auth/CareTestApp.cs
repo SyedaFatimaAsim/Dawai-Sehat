@@ -24,7 +24,8 @@ public sealed class CareTestApp : IDisposable
 
     // Pass "" for issuer or audience to simulate a missing setting (an empty value overrides appsettings.Development.json).
     public CareTestApp(string? connectionString, string? signingKey = null, Action<IServiceCollection>? configureServices = null,
-        string issuer = Issuer, string audience = Audience, string expiresMinutes = "60", TimeProvider? clock = null)
+        string issuer = Issuer, string audience = Audience, string expiresMinutes = "60", TimeProvider? clock = null,
+        IReadOnlyDictionary<string, string?>? settings = null)
     {
         SigningKey = signingKey ?? NewSigningKey();
         _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
@@ -35,6 +36,7 @@ public sealed class CareTestApp : IDisposable
             b.UseSetting("Jwt:Issuer", issuer);
             b.UseSetting("Jwt:Audience", audience);
             b.UseSetting("Jwt:ExpiresMinutes", expiresMinutes);
+            foreach (var (key, value) in settings ?? new Dictionary<string, string?>()) b.UseSetting(key, value);
             // Replaces the real clock. The login token is also issued by this clock, so a clock in the past needs a
             // long expiresMinutes, or the (real-time) token check would find the token already expired.
             if (clock is not null) b.ConfigureServices(services => services.AddSingleton(clock));

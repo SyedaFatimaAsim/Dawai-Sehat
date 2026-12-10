@@ -1,9 +1,11 @@
 using DawaiSehat.Care.Data;
 using DawaiSehat.Care.Data.Outbox;
 using DawaiSehat.Care.Domain;
+using DawaiSehat.Care.Features.Alerts;
 using DawaiSehat.Care.Features.Auth;
 using DawaiSehat.Care.Features.Medications;
 using DawaiSehat.Care.Features.Patients;
+using DawaiSehat.Care.Messaging;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -31,6 +33,10 @@ builder.Host.ConfigureServices((context, _) =>
     // Patients default to Asia/Karachi. A Linux image without tzdata cannot resolve it: better to stop at start
     // with a clear message than to return 400 "invalid time zone" to every caregiver.
     if (TimeZones.CheckDefaultResolves() is { } zoneError) throw new InvalidOperationException(zoneError);
+
+    // Same reason as the Jwt check: with WhatsApp:UseFake=false a missing Meta setting must fail inside Build().
+    var whatsapp = context.Configuration.GetSection("WhatsApp").Get<WhatsappOptions>() ?? new WhatsappOptions();
+    if (WhatsappOptions.Validate(whatsapp) is { } whatsappError) throw new InvalidOperationException(whatsappError);
 });
 builder.Services.AddSingleton<IValidateOptions<JwtOptions>, JwtOptionsValidator>(); // the rules, with a clear message
 builder.Services.AddSingleton<JwtTokenFactory>();
@@ -85,6 +91,10 @@ builder.Services.AddAuthorization();
 // The outbox publisher sends saved events to Kafka. Without ConnectionStrings:kafka it stays off and the app still runs.
 var publisherOn = builder.Services.AddOutboxPublisher(builder.Configuration);
 
+// Reads missed-dose and unwell events from Reminder (topic doses) and alerts the caregiver. Off without ConnectionStrings:kafka.
+builder.Services.AddCareWhatsapp(builder.Configuration);
+var alertsOn = builder.Services.AddAlerts(builder.Configuration);
+
 var app = builder.Build();
 
 if (app.Environment.IsDevelopment())
@@ -102,6 +112,7 @@ app.MapGet("/", () => "Dawai Sehat Care is running");
 app.MapAuth();
 app.MapPatients();
 app.MapMedications();
+app.MapAlerts();
 
 var hasDatabase = !string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("care-db"));
 var migrateOnly = args.Contains("--migrate");
@@ -113,6 +124,11 @@ DatabaseStartup.EnsureConnectionString(hasDatabase, migrateOnly, app.Environment
 if (!publisherOn)
 {
     app.Logger.LogWarning("ConnectionStrings:kafka is not set: events stay in the outbox and are NOT sent to Kafka. Run through the AppHost.");
+}
+
+if (!alertsOn)
+{
+    app.Logger.LogWarning("ConnectionStrings:kafka is not set: missed-dose and unwell events from Reminder are NOT received, so no caregiver alerts are made. Run through the AppHost.");
 }
 
 if (!hasDatabase)
