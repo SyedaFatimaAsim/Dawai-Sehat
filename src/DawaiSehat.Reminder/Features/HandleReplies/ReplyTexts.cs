@@ -24,7 +24,7 @@ public static class ReplyTexts
 
     /// <summary>Answer to "nahi", "bhool gaya". The dose stays open.</summary>
     public const string NotTaken =
-        "Theek hai. Jab dawai le len to 'le li' likh dein.";
+        "Koi baat nahi, aisa ho jata hai. Jab dawai le len to 'le li' likh dein.";
 
     /// <summary>Safety message for an unwell patient: no advice, no promise of an alert, points to family, doctor and 1122.</summary>
     public const string Unwell =
