@@ -267,6 +267,37 @@ Run only these: `dotnet test --filter "Category=Integration"`.
 | CA-97 | Safety | A message that keeps failing is logged as an Error | Failure counts 9, 10, 11, 20 | Error only at every 10th failure; position only, never the payload | P1 | Passing | AlertRetryTests.RepeatedFailure_IsLoggedAsErrorEveryTenthTry_WithPositionOnly |
 | CA-98 | Unit | The Meta HttpClient has a 10 second timeout | Start with `UseFake=false` | Timeout is 10 seconds | P1 | Passing | AlertWiringTests.Start_RealSender_HasATenSecondTimeout |
 | CA-99 | Unit | The retry job is off without a database; `Alerts:RetrySeconds` is checked | Register with and without `ConnectionStrings:care-db`; `RetrySeconds` 0 | Job only registered with a database; default 30; 0 is refused with a message naming the setting | P1 | Passing | AlertWiringTests (AddAlerts_RetryJobIsOnlyAddedWithADatabase_AndDefaultsToThirtySeconds, AddAlerts_RetrySecondsBelowOne_IsRefused) |
+| CA-100 | API | CORS preflight from an allowed origin | OPTIONS `/patients` with `Origin: http://localhost:5173` and `Cors:AllowedOrigins` = that origin | `Access-Control-Allow-Origin` = that origin; headers include Authorization and Content-Type; methods include DELETE; no `Allow-Credentials` | P1 | Passing | CorsTests.Preflight_FromAllowedOrigin_GetsTheCorsHeaders |
+| CA-101 | API | CORS preflight from another origin | Same, `Origin` not in the list | No `Access-Control-Allow-Origin` header | P1 | Passing | CorsTests.Preflight_FromOtherOrigin_GetsNoCorsHeaders |
+| CA-102 | API | No CORS configured = no CORS headers | Empty `Cors:AllowedOrigins` (Development file value overridden) | No CORS headers at all | P1 | Passing | CorsTests.EmptyConfig_AddsNoCorsHeaders |
+| CA-103 | API | Only the allowed methods and headers are offered | Preflight asking for PUT, and for header `x-secret` | `Allow-Methods` has no PUT; `Allow-Headers` has no `x-secret` | P2 | Passing | CorsTests.Preflight_ForAMethodOrHeaderNotAllowed_IsNotListedInAllowHeaders |
+| CA-104 | API | Wildcard origin is refused | `Cors:AllowedOrigins` = `*` | Start fails with a message naming `Cors:AllowedOrigins` | P1 | Passing | CorsTests.Start_WithWildcardOrigin_IsRefusedWithAClearMessage |
+
+### 3.4b Dashboard (web/, Vitest)
+
+Run with `npm test` in `web/`. Fake `fetch`, no real Care service.
+
+| ID | Level | Scenario | Steps / input | Expected result | Priority | Status | Test name |
+|---|---|---|---|---|---|---|---|
+| WEB-01 | Web | Token header | Token set, call `listPatients` | `Authorization: Bearer <token>` sent | P1 | Passing | api.test.ts: sends the token in the Authorization header |
+| WEB-02 | Web | No token, no header | Login call without a token | No Authorization header | P2 | Passing | api.test.ts: sends no Authorization header when there is no token |
+| WEB-03 | Web | 401 with a token | Server answers 401 to a call with a token | Token forgotten (memory and sessionStorage), app told to show login | P1 | Passing | api.test.ts: on 401 with a token: forgets the token and tells the app |
+| WEB-04 | Web | Wrong password | Login answers 401 without a token | Server message shown; no logout handler call | P1 | Passing | api.test.ts: a wrong password (401 without a token) ... |
+| WEB-05 | Web | Token storage | `setToken` | In sessionStorage only; localStorage stays empty | P1 | Passing | api.test.ts: keeps the token in sessionStorage and never in localStorage |
+| WEB-06 | Web | Validation errors | 400 with `errors` | `ApiError.fieldErrors` holds the server messages | P1 | Passing | api.test.ts: a 400 answer carries the field errors from the server |
+| WEB-07 | Web | 204 answer | Mark alert seen | Resolves without reading a body | P2 | Passing | api.test.ts: handles 204 without a body |
+| WEB-08 | Web | Network failure | `fetch` rejects | `ApiError` with status 0 | P2 | Passing | api.test.ts: a network failure becomes an ApiError with status 0 |
+| WEB-09 | Web | Login form success | Fill email and password, submit | Token kept, app told | P1 | Passing | LoginForm.test.tsx: logs in, keeps the token and tells the app |
+| WEB-10 | Web | Login form refused | Server says invalid email or password | Message shown, no token | P1 | Passing | LoginForm.test.tsx: shows the server message when the login is refused |
+| WEB-11 | Web | Add medicine | Name, strength, two times | Body has the times, no days or dates (defaults) | P1 | Passing | MedicationForm.test.tsx: sends the medicine with its times and leaves out the defaults |
+| WEB-12 | Web | Add medicine, weekdays only | Sat and Sun switched off | `daysOfWeek` = [1,2,3,4,5] | P2 | Passing | MedicationForm.test.tsx: sends the chosen days when some days are switched off |
+| WEB-13 | Web | Add medicine, server refuses | 400 with a `times` error | Error shown with the field name; typed values kept | P1 | Passing | MedicationForm.test.tsx: shows the server validation errors per field and keeps what was typed |
+| WEB-14 | Web | Alert display | Alert at 04:00 UTC | Name, type, medicines, `09:00 (PKT)`, WhatsApp "not sent" | P1 | Passing | AlertsPage.test.tsx: shows name, type, medicines, Karachi time and the WhatsApp status |
+| WEB-15 | Web | Mark seen | Click "Mark seen" | `POST` called, list reloaded, button gone | P1 | Passing | AlertsPage.test.tsx: marks an alert as seen and reloads the list |
+| WEB-16 | Web | Unseen filter | Tick "Show unseen only" | List requested with `unseenOnly=true` | P2 | Passing | AlertsPage.test.tsx: asks for unseen alerts only when the filter is switched on |
+| WEB-18 | Web | Stale answer | Two loads; the newer answer arrives first, the older after it | The newer list stays on screen | P1 | Passing | AlertsPage.test.tsx: ignores an older answer that arrives after a newer one |
+| WEB-19 | Web | No pile-up | The first load never answers; 60 seconds pass | Still only one request (next refresh is planned after the load ends) | P2 | Passing | AlertsPage.test.tsx: does not start the next refresh while the previous load is still running |
+| WEB-17 | Web | Auto refresh | Wait 15 seconds (fake timers) | List loaded again | P2 | Passing | AlertsPage.test.tsx: refreshes every 15 seconds |
 
 ### 3.5 Events and consumers
 

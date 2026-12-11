@@ -88,6 +88,7 @@ Before `UseFake=false` works, all four templates (welcome, dose reminder, missed
 | `Jwt__Issuer` | no | Token issuer name, for example `dawai-sehat-care`. **Must be set outside Development** (only `appsettings.Development.json` has a default). Required |
 | `Jwt__Audience` | no | Token audience name, for example `dawai-sehat`. **Must be set outside Development.** Required |
 | `Jwt__ExpiresMinutes` | no | Token lifetime in minutes, must be above 0. **Set it outside Development** (the code default is `60`; Development file also says `60`). Tokens are refused 30 seconds after they expire |
+| `Cors__AllowedOrigins__0` (and `__1`, ...) | no | Addresses of the dashboard that may call Care from a browser, for example the address the built `web/` is served from (scheme, host and port, no trailing slash). Empty or missing (the default outside Development) = no origin allowed, no CORS headers. `*` is refused at start. Only GET, POST and DELETE with the headers Authorization and Content-Type are allowed; no cookies |
 | `WhatsApp__UseFake` | no | `true` (the default) sends nothing; `false` sends caregiver alerts through Meta. With `false` the service **refuses to start** if `WhatsApp__Token` or `WhatsApp__PhoneNumberId` is missing |
 | `WhatsApp__Token` | **yes** | Meta access token (same value as Reminder's). Only needed when `UseFake` is false |
 | `WhatsApp__PhoneNumberId` | no | Meta phone number id (same as Reminder's). Only needed when `UseFake` is false |
@@ -102,6 +103,24 @@ Before `UseFake=false` works, all four templates (welcome, dose reminder, missed
 - Signup and login cap sizes (password 128, email 254, name 100 characters) before hashing.
 - **Known follow-up: rate limiting** on `/auth/login` and `/auth/signup` (per IP) is not done yet. Lockout protects single accounts only. Login also does a dummy password check for unknown emails, which narrows but does not remove timing differences.
 - Reminder will later validate these tokens, so it will need the same `Jwt__SigningKey`, `Jwt__Issuer` and `Jwt__Audience`. Not needed yet.
+
+## Dashboard (`web/`)
+
+A static React app (Vite). It has no server of its own: after the build you serve the files in `web/dist/` from any static host (not deployed by Claude).
+
+| Step | Command |
+|---|---|
+| Build (needs Node 24 / npm 11) | `cd web` then `npm ci && npm run build` (output in `web/dist/`) |
+| Tests | `npm test` |
+
+| Build variable | Secret? | Meaning |
+|---|---|---|
+| `VITE_CARE_API_URL` | no | Public address of the Care service, for example `https://care.example.test` (no trailing slash). It is read **at build time** and written into the JavaScript files, so set it when you run `npm run build`; changing it later needs a new build. **Required for a production build**: the app stops with an error if it is empty (the `http://localhost:5070` default is for `npm run dev` only). Never put a secret in a `VITE_` variable: everything with that prefix is public |
+
+- The browser calls Care directly, so Care must allow the dashboard address: set `Cors__AllowedOrigins__0` on Care (see the Care table) to the address the dashboard is served from. Without it the browser blocks every call (login shows "Cannot reach the server").
+- Use HTTPS for both addresses outside local work; the login token is sent in a header.
+- The login token is kept in memory and `sessionStorage` only (gone when the tab closes).
+- No Docker image, no Kafka and no Redis for the dashboard.
 
 ## Docker images (both services)
 

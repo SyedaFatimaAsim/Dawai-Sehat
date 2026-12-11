@@ -22,6 +22,9 @@ builder.AddDotnetProject("reminder", "../DawaiSehat.Reminder/DawaiSehat.Reminder
     .WaitFor(reminderDb)
     .WaitFor(kafka);
 
+// Care's address: launchSettings.json says http://localhost:5070. Aspire normally takes the port of a launch profile for the
+// endpoint it shows, but this was not checked (the AppHost was not started). Not forced with WithHttpEndpoint: a second endpoint
+// named "http" would clash with the profile one. Check the address in the Aspire dashboard.
 // Care also needs Jwt:SigningKey, which is a secret: set it with `dotnet user-secrets` in src/DawaiSehat.Care.
 // Jwt:Issuer, Jwt:Audience and Jwt:ExpiresMinutes are not secret: they come from appsettings.Development.json.
 builder.AddDotnetProject("care", "../DawaiSehat.Care/DawaiSehat.Care.csproj")
