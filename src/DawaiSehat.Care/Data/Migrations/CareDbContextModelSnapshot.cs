@@ -261,6 +261,38 @@ namespace DawaiSehat.Care.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("DawaiSehat.Care.Domain.DoseStatusEntry", b =>
+                {
+                    b.Property<Guid>("PatientId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("patient_id");
+
+                    b.Property<DateTimeOffset>("ScheduledAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("scheduled_at");
+
+                    b.Property<Guid>("DoseId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("dose_id");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasColumnName("status");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.HasKey("PatientId", "ScheduledAt");
+
+                    b.ToTable("dose_status", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_dose_status_status", "status IN ('Taken', 'Missed')");
+                        });
+                });
+
             modelBuilder.Entity("DawaiSehat.Care.Domain.Medication", b =>
                 {
                     b.Property<Guid>("Id")
@@ -491,6 +523,15 @@ namespace DawaiSehat.Care.Data.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.HasOne("DawaiSehat.Care.Domain.Patient", null)
+                        .WithMany()
+                        .HasForeignKey("PatientId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("DawaiSehat.Care.Domain.DoseStatusEntry", b =>
+                {
                     b.HasOne("DawaiSehat.Care.Domain.Patient", null)
                         .WithMany()
                         .HasForeignKey("PatientId")

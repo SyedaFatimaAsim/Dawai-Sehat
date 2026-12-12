@@ -23,7 +23,7 @@ using static DawaiSehat.Reminder.Tests.SyncSchedules.Events;
 
 namespace DawaiSehat.Reminder.Tests.HandleReplies;
 
-// Test plan: RM-33 to RM-46, RM-62 to RM-67. The whole path: signed POST /webhook -> real PostgreSQL (Docker must be running)
+// Test plan: RM-33 to RM-46, RM-62 to RM-67, RM-72 to RM-79. The whole path: signed POST /webhook -> real PostgreSQL (Docker must be running)
 // -> reply handler -> dose row. Fixed clock and a recording sender: no real WhatsApp, no real waiting.
 [Collection("postgres")]
 [Trait("Category", "Integration")]
@@ -719,7 +719,7 @@ public class ReplyFlowTests(PostgresFixture postgres) : IAsyncLifetime
         await AddPatient(PatientA);
         await AddDose(PatientA, Dose1000);
 
-        await Say("le li", id: "wamid.O1");
+        await Say("baad mein", id: "wamid.O1");
         await Post(MetaPayloads.Text("wamid.O2", "seene mein dard hai", from: "920000000099", timestamp: Now.ToUnixTimeSeconds()));
 
         (await Outbox()).Should().BeEmpty();
@@ -793,5 +793,194 @@ public class ReplyFlowTests(PostgresFixture postgres) : IAsyncLifetime
 
         _sender.Messages.Should().ContainSingle();
         (await Outbox()).Should().ContainSingle();
+    }
+
+    private static readonly System.Text.Json.JsonSerializerOptions WebJson = new(System.Text.Json.JsonSerializerDefaults.Web);
+
+    [Fact] // RM-72
+    public async Task Taken_WritesOneDoseTakenEvent_InTheSameStep_WithTheDoseDetails()
+    {
+        await AddPatient(PatientA);
+        var doseId = await AddDose(PatientA, Dose1000);
+
+        await Say("le li");
+
+        var row = (await Outbox()).Should().ContainSingle().Subject;
+        row.Topic.Should().Be(Topics.Doses);
+        row.Key.Should().Be(PatientA.ToString());
+        row.Type.Should().Be(nameof(DoseTaken));
+        row.SentAt.Should().BeNull();
+        var evt = System.Text.Json.JsonSerializer.Deserialize<DoseTaken>(row.Payload, WebJson)!;
+        evt.Should().Be(new DoseTaken(row.Id, Now, PatientA, doseId, Dose1000, Now));
+        row.Payload.Should().NotContain("le li").And.NotContain(Number).And.NotContain("Panadol");
+    }
+
+    [Fact] // RM-73
+    public async Task Taken_TwoParallelReplies_WriteOneEvent()
+    {
+        await AddPatient(PatientA);
+        await AddDose(PatientA, Dose1000);
+
+        await Task.WhenAll(
+            Post(TextPayload("wamid.T1", "le li")),
+            Post(TextPayload("wamid.T2", "le li")),
+            Post(TextPayload("wamid.T3", "le li")));
+
+        (await Outbox()).Should().ContainSingle().Which.Type.Should().Be(nameof(DoseTaken));
+        _sender.Messages.Should().ContainSingle();
+    }
+
+    [Fact] // RM-73: the same Meta message delivered twice
+    public async Task Taken_SameMessageTwice_WritesOneEvent()
+    {
+        await AddPatient(PatientA);
+        await AddDose(PatientA, Dose1000);
+
+        await Say("le li", "wamid.T1");
+        await Say("le li", "wamid.T1");
+
+        (await Outbox()).Should().ContainSingle();
+    }
+
+    [Fact] // RM-74
+    public async Task TakenReply_WithNoPendingDose_OrAStaleReply_WritesNoEvent()
+    {
+        await AddPatient(PatientA);
+
+        await Say("le li", "wamid.N1"); // no dose at all
+        await AddDose(PatientA, Dose1000);
+        await Say("le li", "wamid.N2", sentAt: Now.AddMinutes(-11)); // older than 10 minutes: ignored
+
+        (await Outbox()).Should().BeEmpty();
+    }
+
+    [Fact] // RM-74: unwell marks the dose Unwell and writes only the unwell event
+    public async Task Unwell_WithAPendingDose_WritesNoDoseTakenEvent()
+    {
+        await AddPatient(PatientA);
+        await AddDose(PatientA, Dose1000);
+
+        await Say("seene mein dard hai");
+
+        (await Outbox()).Should().ContainSingle().Which.Type.Should().Be(nameof(PatientUnwell));
+    }
+
+    [Fact] // RM-75: the thank-you never depends on the outbox
+    public async Task Taken_WhenTheOutboxWriteFails_StillMarksTheDoseTaken_AndThanksThePatient()
+    {
+        await AddPatient(PatientA);
+        var doseId = await AddDose(PatientA, Dose1000);
+        await using (var db = PostgresFixture.CreateContext(_cs))
+            await db.Database.ExecuteSqlRawAsync("DROP TABLE outbox_messages");
+
+        await Say("le li");
+
+        var dose = await Dose(doseId);
+        dose.Status.Should().Be(DoseStatus.Taken);
+        dose.ResponseIntent.Should().Be("Taken");
+        _sender.Messages.Should().ContainSingle().Which.Should().Be((Number, ReplyTexts.Taken));
+        _logs.AllText.Should().Contain("Writing the taken event failed").And.Contain(PatientA.ToString());
+        _logs.AllText.Should().NotContain(Number).And.NotContain("Ammi").And.NotContain("Panadol");
+    }
+
+    [Fact] // RM-76: a dose that is no longer Pending is not changed and writes no event
+    public async Task Taken_WhenAnotherReplyAlreadyChangedTheDose_WritesNoEvent_AndSendsNoSecondAnswer()
+    {
+        await AddPatient(PatientA);
+        var doseId = await AddDose(PatientA, Dose1000, status: DoseStatus.Missed);
+
+        await Say("le li");
+
+        (await Dose(doseId)).Status.Should().Be(DoseStatus.Missed); // not Pending: not linked
+        (await Outbox()).Should().BeEmpty();
+        _sender.Messages.Should().BeEmpty();
+    }
+
+    // Makes the next "failures" inserts into outbox_messages fail, then lets them through. A sequence is not rolled back
+    // with the transaction, so the counter survives the failed tries.
+    private async Task FailNextOutboxInserts(int failures)
+    {
+        await using var db = PostgresFixture.CreateContext(_cs);
+        await db.Database.ExecuteSqlRawAsync("CREATE SEQUENCE fail_seq");
+        await db.Database.ExecuteSqlRawAsync(
+            "CREATE FUNCTION fail_first() RETURNS trigger AS $$ BEGIN IF nextval('fail_seq') <= " + failures +
+            " THEN RAISE EXCEPTION 'simulated failure'; END IF; RETURN NEW; END $$ LANGUAGE plpgsql");
+        await db.Database.ExecuteSqlRawAsync(
+            "CREATE TRIGGER fail_first BEFORE INSERT ON outbox_messages FOR EACH ROW EXECUTE FUNCTION fail_first()");
+    }
+
+    [Fact] // RM-77: one failed try does not lose the event
+    public async Task Taken_WhenTheFirstTryFails_TheSecondTryWritesTheEvent_AndThePatientIsThankedOnce()
+    {
+        await AddPatient(PatientA);
+        var doseId = await AddDose(PatientA, Dose1000);
+        await FailNextOutboxInserts(1);
+
+        await Say("le li");
+
+        (await Dose(doseId)).Status.Should().Be(DoseStatus.Taken);
+        (await Outbox()).Should().ContainSingle().Which.Type.Should().Be(nameof(DoseTaken));
+        _sender.Messages.Should().ContainSingle().Which.Text.Should().Be(ReplyTexts.Taken);
+    }
+
+    [Fact] // RM-77: both tries fail, so the dose is marked without the event and the patient is thanked
+    public async Task Taken_WhenBothTriesFail_MarksTheDoseWithoutTheEvent_AndThanksThePatientOnce()
+    {
+        await AddPatient(PatientA);
+        var doseId = await AddDose(PatientA, Dose1000);
+        await FailNextOutboxInserts(2);
+
+        await Say("le li");
+
+        (await Dose(doseId)).Status.Should().Be(DoseStatus.Taken);
+        (await Outbox()).Should().BeEmpty();
+        _sender.Messages.Should().ContainSingle().Which.Text.Should().Be(ReplyTexts.Taken);
+        _logs.AllText.Should().Contain("try 1").And.Contain("try 2");
+    }
+
+    // Throws on the FIRST commit, AFTER the database has committed: the same as a connection that breaks while the
+    // answer "committed" travels back. The code cannot tell this from a failed commit, except by looking at the dose.
+    private sealed class FailAfterFirstCommit : Microsoft.EntityFrameworkCore.Diagnostics.DbTransactionInterceptor
+    {
+        private int _commits;
+
+        public override Task TransactionCommittedAsync(System.Data.Common.DbTransaction transaction,
+            Microsoft.EntityFrameworkCore.Diagnostics.TransactionEndEventData eventData, CancellationToken cancellationToken = default)
+        {
+            if (Interlocked.Increment(ref _commits) == 1) throw new InvalidOperationException("connection lost after commit");
+            return Task.CompletedTask;
+        }
+    }
+
+    [Fact] // RM-78: the commit succeeded but the answer was lost
+    public async Task Taken_WhenTheCommitSucceededButAnErrorFollows_StillThanksThePatient_AndKeepsTheEvent()
+    {
+        await AddPatient(PatientA);
+        var doseId = await AddDose(PatientA, Dose1000);
+        await using var db = new ReminderDbContext(new DbContextOptionsBuilder<ReminderDbContext>()
+            .UseNpgsql(_cs).AddInterceptors(new FailAfterFirstCommit()).Options);
+        var handler = new ReplyHandler(db, _sender, _clock, Microsoft.Extensions.Logging.Abstractions.NullLogger<ReplyHandler>.Instance);
+
+        await handler.HandleAsync(new InboundMessage("wamid.C1", Number, InboundMessageType.Text, "le li", null, Now, Now), CancellationToken.None);
+
+        (await Dose(doseId)).Status.Should().Be(DoseStatus.Taken);
+        (await Outbox()).Should().ContainSingle().Which.Type.Should().Be(nameof(DoseTaken)); // one event, not two
+        _sender.Messages.Should().ContainSingle().Which.Text.Should().Be(ReplyTexts.Taken);
+    }
+
+    [Fact] // RM-79: a dose made Taken earlier by another reply is not answered again
+    public async Task Taken_WhenAnotherReplyAlreadyMadeTheDoseTaken_IsNotAnsweredAgain()
+    {
+        await AddPatient(PatientA);
+        var doseId = await AddDose(PatientA, Dose1000);
+        await using (var db = PostgresFixture.CreateContext(_cs))
+            await db.DoseEvents.Where(d => d.Id == doseId).ExecuteUpdateAsync(set => set
+                .SetProperty(d => d.Status, DoseStatus.Taken).SetProperty(d => d.ResponseIntent, "Taken")
+                .SetProperty(d => d.RespondedAt, Now.AddSeconds(-5)));
+
+        await Say("le li");
+
+        _sender.Messages.Should().BeEmpty(); // not Pending any more: not linked at all
+        (await Outbox()).Should().BeEmpty();
     }
 }

@@ -6,6 +6,7 @@ using DawaiSehat.Care.Features.Alerts;
 using DawaiSehat.Care.Features.Auth;
 using DawaiSehat.Care.Features.Medications;
 using DawaiSehat.Care.Features.Patients;
+using DawaiSehat.Care.Features.Today;
 using DawaiSehat.Care.Messaging;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
@@ -122,6 +123,7 @@ app.MapAuth();
 app.MapPatients();
 app.MapMedications();
 app.MapAlerts();
+app.MapToday();
 
 var hasDatabase = !string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("care-db"));
 var migrateOnly = args.Contains("--migrate");

@@ -15,6 +15,9 @@ public static class OutboxWriter
     public static void Add(ReminderDbContext db, DoseMissed evt) =>
         Add(db, Topics.Doses, evt.PatientId, evt.EventId, evt.OccurredAt, evt);
 
+    public static void Add(ReminderDbContext db, DoseTaken evt) =>
+        Add(db, Topics.Doses, evt.PatientId, evt.EventId, evt.OccurredAt, evt);
+
     public static void Add(ReminderDbContext db, PatientUnwell evt) =>
         Add(db, Topics.Doses, evt.PatientId, evt.EventId, evt.OccurredAt, evt);
 

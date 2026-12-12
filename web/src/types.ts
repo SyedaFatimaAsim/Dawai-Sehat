@@ -71,3 +71,19 @@ export interface Signup {
   password: string;
   whatsappNumber: string;
 }
+
+// NoRecord = the dose time is long past and Care never learned an outcome (not the same as Missed).
+export type DoseStatus = "Taken" | "Missed" | "Waiting" | "Upcoming" | "NoRecord";
+
+export interface TodayDose {
+  scheduledAt: string; // UTC moment of the dose
+  localTime: string; // "HH:mm" in the patient's time zone
+  medicines: string;
+  status: DoseStatus;
+}
+
+export interface TodayPatient {
+  patientId: string;
+  patientName: string;
+  doses: TodayDose[];
+}

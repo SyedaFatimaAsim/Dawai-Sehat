@@ -19,3 +19,11 @@ button.link { background: none; border: none; color: #0b57d0; text-decoration: u
 .muted { color: #5c6470; font-size: 0.9rem; }
 .error { background: #fdecea; color: #8a1c14; border-radius: 4px; padding: 0.5rem; margin: 0.5rem 0; }
 .error p { margin: 0.1rem 0; }
+.topbar nav .logout { margin-left: 0.75rem; border: 1px solid #8a1c14; background: #fff; color: #8a1c14; font-weight: 600; }
+.today-patient h3 { margin-bottom: 0.25rem; }
+.badge { display: inline-block; padding: 0.1rem 0.5rem; border-radius: 999px; font-size: 0.85rem; font-weight: 600; margin-left: 0.5rem; }
+.badge-taken { background: #d6f0dc; color: #14532d; }
+.badge-missed { background: #fdecea; color: #8a1c14; }
+.badge-waiting { background: #fff1cc; color: #7a4b00; }
+.badge-upcoming { background: #e6e8ec; color: #3d4450; }
+.badge-norecord { background: #e6e8ec; color: #3d4450; border: 1px dashed #8a93a0; }

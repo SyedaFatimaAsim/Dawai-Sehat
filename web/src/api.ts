@@ -1,4 +1,4 @@
-import type { Alert, LoginResult, Medication, NewMedication, NewPatient, Patient, Signup } from "./types";
+import type { Alert, LoginResult, Medication, NewMedication, NewPatient, Patient, Signup, TodayPatient } from "./types";
 
 // The one place that talks to the Care service.
 // Local default = Care started with `dotnet run`. In a production build the address must be set: a build that
@@ -101,6 +101,8 @@ export const api = {
     request<{ id: string }>("POST", `/patients/${patientId}/medications`, body),
   deleteMedication: (patientId: string, medicationId: string) =>
     request<void>("DELETE", `/patients/${patientId}/medications/${medicationId}`),
+
+  getToday: () => request<TodayPatient[]>("GET", "/today"),
 
   listAlerts: (unseenOnly: boolean) => request<Alert[]>("GET", `/alerts?unseenOnly=${unseenOnly}&take=50`),
   markAlertSeen: (id: string) => request<void>("POST", `/alerts/${id}/seen`),

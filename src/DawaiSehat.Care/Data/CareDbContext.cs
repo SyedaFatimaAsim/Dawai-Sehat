@@ -20,6 +20,7 @@ public class CareDbContext(DbContextOptions<CareDbContext> options)
     public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
     public DbSet<CaregiverAlert> CaregiverAlerts => Set<CaregiverAlert>();
     public DbSet<ProcessedEvent> ProcessedEvents => Set<ProcessedEvent>();
+    public DbSet<DoseStatusEntry> DoseStatuses => Set<DoseStatusEntry>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -126,6 +127,17 @@ public class CareDbContext(DbContextOptions<CareDbContext> options)
             e.HasIndex(x => x.CreatedAt).HasFilter("whatsapp_sent_at IS NULL").HasDatabaseName("ix_caregiver_alerts_unsent");
             // The patient foreign key (PostgreSQL does not index it by itself).
             e.HasIndex(x => x.PatientId).HasDatabaseName("ix_caregiver_alerts_patient_id");
+        });
+        modelBuilder.Entity<DoseStatusEntry>(e =>
+        {
+            e.ToTable("dose_status", t =>
+                t.HasCheckConstraint("ck_dose_status_status", $"status IN ('{DoseOutcome.Taken}', '{DoseOutcome.Missed}')"));
+            // One row per dose. The "today" screen reads one patient's doses of one day, so patient first, then time.
+            e.HasKey(x => new { x.PatientId, x.ScheduledAt });
+            e.Property(x => x.Status).HasMaxLength(10).IsRequired();
+
+            // Restrict: dose history is health information, never deleted silently with a patient.
+            e.HasOne<Patient>().WithMany().HasForeignKey(x => x.PatientId).OnDelete(DeleteBehavior.Restrict);
         });
         modelBuilder.Entity<ProcessedEvent>(e =>
         {
