@@ -2,7 +2,7 @@ namespace DawaiSehat.Care.Features.Alerts;
 
 /// <summary>
 /// One message read from Kafka. The payload is patient data: never log it.
-/// EventType is the "event-type" header the Reminder outbox sets ("DoseMissed" or "PatientUnwell"); null when missing.
+/// EventType is the "event-type" header the Reminder outbox sets ("DoseMissed", "DoseTaken" or "PatientUnwell"); null when missing.
 /// </summary>
 public sealed record ConsumedMessage(string Topic, int Partition, long Offset, string Payload, string? EventType = null);
 

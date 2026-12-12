@@ -96,4 +96,19 @@ describe("api client", () => {
 
     await expect(api.listPatients()).rejects.toMatchObject({ status: 0 });
   });
+
+  // WEB-27
+  it("asks GET /today with the token and returns the patients with their doses", async () => {
+    setToken("test-token");
+    const answer = [{ patientId: "p1", patientName: "Test Patient", doses: [] }];
+    fetchMock.mockResolvedValue(reply(200, answer));
+
+    const result = await api.getToday();
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toMatch(/\/today$/);
+    expect(init.method).toBe("GET");
+    expect(init.headers["Authorization"]).toBe("Bearer test-token");
+    expect(result).toEqual(answer);
+  });
 });
