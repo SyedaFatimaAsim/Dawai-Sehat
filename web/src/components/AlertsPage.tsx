@@ -71,7 +71,8 @@ export function AlertsPage() {
         {alerts?.map((alert) => (
           <li key={alert.id} className={alert.seenAt ? "seen" : "unseen"}>
             <strong>{alert.patientName}</strong> - {typeText[alert.type]}
-            <div>{alert.medicines ?? "Medicines not listed"}</div>
+            {/* An unwell message has no dose, so there is nothing to list: no "not listed" line for it. */}
+            {(alert.medicines || alert.type === "Missed") && <div>{alert.medicines ?? "Medicines not listed"}</div>}
             <div className="muted">
               {alert.scheduledAt ? `Dose time: ${formatKarachi(alert.scheduledAt)}` : `Raised: ${formatKarachi(alert.createdAt)}`}
             </div>
