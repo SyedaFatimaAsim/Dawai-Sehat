@@ -1,0 +1,174 @@
+# Run Dawai Sehat on your computer
+
+This page shows how to start the whole app (Care, Reminder, Kafka, PostgreSQL and the dashboard) on one Windows computer, with a **fake WhatsApp**. No Meta account is needed.
+
+## 1. What you need
+
+- .NET 10 SDK (`dotnet --version` shows `10.x`)
+- Docker Desktop, **running** (PostgreSQL and Kafka start in Docker)
+- Node 24 and npm (`node -v`)
+- git
+- About 5 GB of free disk space (Docker images, the database volume, the browser for the e2e test)
+
+## 2. First-time setup
+
+```
+git clone <repository url>
+cd "Dawai Sehat"
+dotnet tool restore
+dotnet user-secrets set "Jwt:SigningKey" "<random text, at least 32 characters>" --project src/DawaiSehat.Care
+cd web
+npm ci
+```
+
+- `dotnet tool restore` installs the pinned `dotnet-ef` tool.
+- The JWT key signs the login tokens. Make up a long random text. Never write it in a file that goes to git.
+- The Meta secrets (`WhatsApp:Token`, `WhatsApp:PhoneNumberId`, `WhatsApp:VerifyToken`, `WhatsApp:AppSecret`) are **optional**. You only need them to talk to the real WhatsApp (`WhatsApp:UseFake=false`). Set them the same way with `dotnet user-secrets set ... --project src/DawaiSehat.Reminder`. Never commit them.
+
+## 3. Start everything
+
+Terminal 1 (backend, from the repository root):
+
+```
+dotnet run --project src/DawaiSehat.AppHost --launch-profile http
+```
+
+Terminal 2 (dashboard):
+
+```
+cd web
+npm run dev
+```
+
+Then open http://localhost:5173 and sign up.
+
+The first start downloads Docker images and takes a few minutes. Wait until the Aspire dashboard shows all resources as `Running`.
+
+### Where are the services?
+
+Open the Aspire dashboard: http://localhost:15144 (the AppHost prints a link with a login token). The page **Resources** lists every service with its address.
+
+Usual addresses with the `http` launch profile:
+
+| Service | Address |
+|---|---|
+| Aspire dashboard | http://localhost:15144 |
+| Care (the dashboard talks to it) | http://localhost:5070 |
+| Reminder (the webhook is here) | http://localhost:5069 |
+| React dashboard | http://localhost:5173 |
+
+Check a service: open `http://localhost:5070/health/ready`. `Healthy` means it works and its database answers.
+
+Stop with `Ctrl+C` in each terminal. The Docker containers stay; the next start is faster. Your data stays in the Docker volume.
+
+## 4. Fake WhatsApp
+
+With `WhatsApp__UseFake=true` (the default in this setup) no message leaves your computer. The "sent" messages are only written in the log of the service. You can see them in the Aspire dashboard, page **Console logs**, of `reminder` and `care`. The log shows counts and ids, never phone numbers or text.
+
+Use only placeholder numbers like `92XXXXXXXXXX` or `920000000002`. Never type a real number into a test.
+
+## 5. Short timers for a demo
+
+Real timers are 30 minutes (second reminder) and 30 more minutes (Missed). For a demo set these environment variables **before** you start the AppHost. They are not saved anywhere.
+
+PowerShell:
+
+```
+$env:WhatsApp__UseFake = "true"
+$env:Reminder__SecondReminderAfterMinutes = "1"
+$env:Reminder__MissedAfterSecondMinutes = "1"
+$env:Reminder__TickSeconds = "5"
+$env:Alerts__RetrySeconds = "5"
+$env:WhatsApp__AppSecret = "any-test-text"
+dotnet run --project src/DawaiSehat.AppHost --launch-profile http
+```
+
+Git Bash: use `export Name=value` instead of `$env:Name = "value"`.
+
+- With these timers: first reminder at the dose time, second reminder 1 minute later, Missed 1 minute after that, and the caregiver alert a few seconds later.
+- `WhatsApp__AppSecret` is the key that signs the webhook calls. Use any text, and use the **same** text when you simulate a reply (next part).
+- If you start the AppHost from Visual Studio, set the same variables in the launch profile of your computer, not in a file that goes to git.
+
+## 6. Simulate a patient reply
+
+The real WhatsApp calls `POST /webhook` on Reminder and signs the body (`X-Hub-Signature-256 = sha256=` + HMAC-SHA256 of the body with the app secret). The script `web/e2e/send-reply.mjs` does the same:
+
+```
+cd web
+$env:REMINDER_URL = "http://localhost:5069"
+$env:TEST_APP_SECRET = "any-test-text"        # same as WhatsApp__AppSecret of the AppHost
+node e2e/send-reply.mjs 920000000002 "le li"
+```
+
+- `920000000002` is the patient's number as you entered it in the dashboard.
+- `Webhook answered 200` = accepted. `401` = the secret is not the same as the one Reminder runs with.
+- Try these texts: `le li` (Taken), `baad mein` (Later), `seene mein dard` (Unwell, caregiver gets an alert), `STOP` (patient is opted out).
+- A reply only changes a dose that is **Pending**, that is, after its reminder was sent (in the last 2 hours).
+
+## 7. Run the tests
+
+```
+dotnet build
+dotnet test                                       # all tests; integration tests need Docker running
+dotnet test --filter "Category!=Integration"      # only the fast tests, no Docker
+cd web
+npm test                                          # dashboard unit tests (Vitest), no backend needed
+```
+
+### End-to-end test (Playwright, real browser)
+
+It clicks through the dashboard like a caregiver. It needs the stack from part 3 and 5 **already running** (AppHost with short timers, `npm run dev`). It takes 6 to 8 minutes because it waits for the dose timers.
+
+First time only: `npx playwright install chromium` (inside `web/`).
+
+```
+cd web
+$env:REMINDER_URL = "http://localhost:5069"
+$env:TEST_APP_SECRET = "any-test-text"
+npm run e2e          # fast run, report in web/playwright-report
+npm run e2e:demo     # slow run with highlights, records a video (see docs/demo-script.md)
+```
+
+Optional variables: `WEB_URL` (default `http://localhost:5173`), `PATIENT_NUMBER` (default: a random placeholder number, because a number can be used only once).
+
+Screenshots go to `web/e2e-output/screenshots/`, the video to `web/e2e-output/video/`. These folders are ignored by git.
+
+## 8. Troubleshooting
+
+**PostgreSQL does not start, the log says `initdb: directory ... exists but is not empty`.**
+The data volume is in a broken state (for example after the computer was switched off while the database wrote). Remove the volume and start again:
+
+```
+docker ps -a                      # the postgres container must be stopped or removed first
+docker volume ls                  # find the name, for example dawaisehat.apphost-<id>-postgres-data
+docker volume rm <name>
+```
+
+**This deletes all local data** (caregivers, patients, medicines, alerts). Kafka and the code are not touched. The databases are created again at the next start.
+
+**A port is already used (5069, 5070, 5173, 15144).**
+Another program or an old run still uses it. Find it with `netstat -ano | findstr :5070`, then stop that process (`taskkill /PID <pid> /F`). The dashboard needs exactly 5173 (Care allows only this origin).
+
+**Docker is not running / "Cannot connect to the Docker daemon".**
+Start Docker Desktop, wait until it says "running", start the AppHost again.
+
+**No disk space.**
+Docker images and volumes grow. Run `docker system df`; remove what you do not need with `docker image prune`. Do not remove the PostgreSQL volume unless you accept losing the data.
+
+**The dashboard says "Cannot reach the server".**
+Care is not running, or the dashboard looks at the wrong address. Open `http://localhost:5070/health/ready`. If Care is on another port, create `web/.env.local` with `VITE_CARE_API_URL=http://localhost:<port>` and restart `npm run dev`.
+
+**The browser console says a CORS error.**
+Care allows only the origins in `Cors:AllowedOrigins` (Development: `http://localhost:5173`). Open the dashboard on exactly that address, not `127.0.0.1` and not another port.
+
+**Care stops at start with a message about `Jwt:SigningKey`.**
+The key is missing or shorter than 32 characters. Run the `dotnet user-secrets set "Jwt:SigningKey" ...` command from part 2, or set the environment variable `Jwt__SigningKey` for the AppHost.
+
+**Webhook answers 401.**
+The signature does not match. The secret in `TEST_APP_SECRET` must be exactly the `WhatsApp__AppSecret` that the AppHost was started with. Restart the AppHost after you change it.
+
+**The dose times are wrong on Windows (TZ gotcha).**
+The patient's time zone is `Asia/Karachi` (UTC+5, no daylight saving). The time zone of your Windows computer does not matter. When you need "Karachi time in 2 minutes" in a script, compute it from UTC plus 5 hours (the e2e test does this). Do not trust the `TZ` variable or the local clock of the computer.
+
+**A dose never gets a reminder.**
+Reminders are sent only within 10 minutes after the dose time (no late catch-up). If you added the medicine after the time, use a time a few minutes ahead.

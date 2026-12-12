@@ -298,6 +298,7 @@ Run only these: `dotnet test --filter "Category=Integration"`.
 | CA-128 | API | No outcome = NoRecord | Doses 5 hours, 70 minutes and 60 minutes ago without any row | NoRecord, Waiting, Waiting. A dose where the patient reported unwell, an opted-out patient, a medicine added after its time today, Reminder down and a lost event all look like this; Care alerts stay the source for Unwell and Missed | P1 | Passing | TodayApiTests.APastDoseWithoutAnyRow_IsNoRecord_WhateverTheReason |
 | CA-129 | Integration | `DoseTaken` time | `TakenAt` 7 minutes before processing; `TakenAt` missing | `dose_status.updated_at` = `TakenAt`; a missing `TakenAt` is unreadable | P2 | Passing | DoseStatusHandlerTests.DoseTaken_UsesTheTakenTimeAsUpdatedAt_AndWithoutOneIsUnreadable |
 | CA-130 | Safety | The status never puts an alert at risk | Table `dose_status` dropped, `DoseMissed` through the consumer | Alert saved, WhatsApp sent, offset committed; the status failure is logged as an Error with ids and error type only (the Missed status is written AFTER the alert commit, best effort) | P1 | Passing | DoseStatusHandlerTests.DoseMissed_WhenTheStatusTableIsGone_StillSavesTheAlert_SendsIt_AndCommitsTheOffset |
+| CA-131 | Unit | Alert consumer finds new topics within 5 seconds | Read `KafkaEventConsumer.CreateConfig`: `topic.metadata.refresh.interval.ms` is 5000, group `care`, manual commit | On a fresh Kafka topic `doses` does not exist yet; the default 5 minute refresh would delay the first alert by up to 5 minutes | P1 | Passing | KafkaConsumerConfigTests.CreateConfig_FindsNewTopicsQuickly |
 
 ### 3.4b Dashboard (web/, Vitest)
 
@@ -335,6 +336,7 @@ Run with `npm test` in `web/`. Fake `fetch`, no real Care service.
 | WEB-28 | Web | Navigation | App opened with a token | Opens on Today; buttons Today, Patients, Alerts and Log out are visible | P1 | Passing | App.test.tsx: opens on the Today screen and has Today, Patients, Alerts and Log out |
 | WEB-29 | Web | Switching screens | Click Alerts, then Today | Each screen heading shown | P2 | Passing | App.test.tsx: moves between the screens |
 | WEB-30 | Web | Log out | Click Log out | Token forgotten, login screen shown | P1 | Passing | App.test.tsx: Log out forgets the token and shows the login screen |
+| WEB-31 | Web | Unwell alert has no medicines line | Alert of type Unwell with `medicines: null` | Shows "Patient says they are unwell", does not show "Medicines not listed" (found by the e2e run) | P3 | Passing | AlertsPage.test.tsx: does not write 'Medicines not listed' for an unwell alert without a dose |
 
 ### 3.5 Events and consumers
 
@@ -430,6 +432,7 @@ Run with `npm test` in `web/`. Fake `fetch`, no real Care service.
 | RM-77 | Integration | Taken: one retry before the fallback | Outbox insert fails once; fails twice (database trigger with a sequence) | Once: second try writes the event, one thank-you. Twice: dose Taken without the event, one thank-you, log shows "try 1" and "try 2" | P1 | Passing | ReplyFlowTests.Taken_WhenTheFirstTryFails_TheSecondTryWritesTheEvent_AndThePatientIsThankedOnce, Taken_WhenBothTriesFail_MarksTheDoseWithoutTheEvent_AndThanksThePatientOnce |
 | RM-78 | Safety | Commit succeeded, error afterwards | An interceptor throws right AFTER the first commit | The dose is Taken by this reply, so the patient is thanked once and the event stays (one row, not two) | P1 | Passing | ReplyFlowTests.Taken_WhenTheCommitSucceededButAnErrorFollows_StillThanksThePatient_AndKeepsTheEvent |
 | RM-79 | Integration | Dose already Taken by another reply | Dose Taken earlier with another reply time, then "le li" | Not Pending: no answer, no event | P2 | Passing | ReplyFlowTests.Taken_WhenAnotherReplyAlreadyMadeTheDoseTaken_IsNotAnsweredAgain |
+| RM-80 | Unit | Schedule-sync consumer finds new topics within 5 seconds | Read `KafkaEventConsumer.CreateConfig`: `topic.metadata.refresh.interval.ms` is 5000, group `reminder`, manual commit | Found by E2E-01: on a fresh Kafka the first medicine reached Reminder 3.5 minutes late (default 5 minute refresh) | P1 | Passing | KafkaConsumerConfigTests.CreateConfig_FindsNewTopicsQuickly |
 
 ### 3.6 Prescription RAG (Prescription Service)
 
@@ -473,9 +476,14 @@ OPS-01 to OPS-06 are Reminder tests, OPS-11 to OPS-16 are the same checks for Ca
 
 | ID | Level | Scenario | Steps / input | Expected result | Priority | Status | Test name |
 |---|---|---|---|---|---|---|---|
-| E2E-01 | E2E | Happy path | Sign up → add patient → add medicine 08:00 → advance clock → reply "le li" | Fake WhatsApp got the reminder; dose Taken; dashboard stats updated | P1 | Planned | |
-| E2E-02 | E2E | Missed path | Same, no reply, advance 60 min | Second reminder; dose Missed; caregiver alert | P1 | Planned | |
+| E2E-01 | E2E | Happy path | Playwright with the real stack (fake WhatsApp, timers 1 min, Karachi times computed from UTC): sign up, add patient, two medicines 2 and 3 minutes ahead, Today shows Upcoming, dose 1 due, signed webhook "le li" | Dose 1 shows Taken on Today. (Evidence that the reminder was sent: the reply only changes a dose row that the scheduler created.) | P1 | Passing | web/e2e/caregiver-flow.spec.ts (real run 12 Dec 2026, 4.7 min) |
+| E2E-02 | E2E | Missed path | Same run: dose 2 gets no reply | Second reminder, dose Missed on Today, Missed alert on Alerts with "WhatsApp message to you: sent" (the second reminder itself is visible only in the Reminder log, not checked by the test) | P1 | Passing | web/e2e/caregiver-flow.spec.ts (real run 12 Dec 2026) |
 | E2E-03 | E2E | Prescription path | Upload sample photo (fake Gemini) → confirm | Medicines active; reminders scheduled | P1 | Planned | |
+| E2E-04 | E2E | Login, logout, wrong password | After signup: Log out, wrong password, right password; at the end Log out again | Login screen after logout and the token is gone from sessionStorage; wrong password shows an error | P1 | Passing | web/e2e/caregiver-flow.spec.ts (real run 12 Dec 2026) |
+| E2E-05 | E2E | Patient form validation | Number "12345", then a placeholder number | Error mentioning the WhatsApp number; then the patient is saved | P2 | Passing | web/e2e/caregiver-flow.spec.ts (real run 12 Dec 2026) |
+| E2E-06 | E2E | Mark seen and unwell flow | Mark the Missed alert seen, switch on "unseen only", then signed webhook "seene mein dard" | Unseen list empty; then an Unwell alert appears (WhatsApp sent) | P1 | Passing | web/e2e/caregiver-flow.spec.ts (real run 12 Dec 2026) |
+| E2E-07 | E2E | Layout on desktop and phone | Today and Alerts at 1280x800 and 390x844 | No sideways scroll; Today, Patients, Alerts and Log out inside the screen; screenshots saved. Found: "Log out" broke into two lines on the phone (fixed in styles.css) | P2 | Passing | web/e2e/caregiver-flow.spec.ts (real run 12 Dec 2026) |
+| E2E-08 | E2E | Signed webhook under Aspire | `WhatsApp__AppSecret` set in the AppHost environment; `web/e2e/send-reply.mjs` with the same, then a wrong secret | 200 with the right secret, 401 with a wrong one (the secret reaches Reminder under Aspire) | P1 | Passing | send-reply.mjs (manual run, 12 Dec 2026) |
 
 Extended features (voice, refill, appointments, RAG Q&A, agent, MCP, web) get their own sections when their tasks are planned.
 

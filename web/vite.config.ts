@@ -1,5 +1,5 @@
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 
 // Dev server on 5173: this is the origin Care allows in appsettings.Development.json (Cors:AllowedOrigins).
 export default defineConfig({
@@ -8,6 +8,8 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     globals: true,
+    // The Playwright test in e2e/ runs with `npm run e2e` against a running stack, never in `npm test`.
+    exclude: [...configDefaults.exclude, "e2e/**"],
     setupFiles: ["./src/test-setup.ts"],
   },
 });

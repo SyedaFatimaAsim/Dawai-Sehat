@@ -35,3 +35,18 @@ Care must be reachable at `VITE_CARE_API_URL` (default `http://localhost:5070`).
 - Times from the server are UTC; `src/time.ts` shows them in Asia/Karachi.
 
 Deployment notes (build variable, CORS setting on Care): `docs/deployment-handoff.md`.
+
+## End-to-end test and demo video (Playwright)
+
+`e2e/caregiver-flow.spec.ts` clicks through the dashboard in a real Chromium browser: sign up, log out and in, add a patient and two medicines, wait for the doses, simulate the patient's replies with a signed webhook, check Today and Alerts, and check the layout on a desktop and a phone size. It is written as `test.step` blocks, so it is also the demo script.
+
+It needs a stack that is already running with short timers (see `docs/run-locally.md`). It is not part of `npm test` and not run in CI.
+
+| Command | What it does |
+|---|---|
+| `npx playwright install chromium` | One time: download the test browser |
+| `npm run e2e` | Fast run (about 6 to 8 minutes, the dose timers take most of it). Report: `playwright-report/` |
+| `npm run e2e:demo` | Same test, slow (slowMo 300 ms), with orange highlights, records a 1280x800 video into `e2e-output/video/` |
+| `node e2e/send-reply.mjs <number> "<text>"` | Sends one signed fake patient reply to Reminder |
+
+Environment variables: `REMINDER_URL` and `TEST_APP_SECRET` (required; the secret must equal `WhatsApp__AppSecret` of the running Reminder), `WEB_URL` (default `http://localhost:5173`), `PATIENT_NUMBER` (optional placeholder number). Screenshots go to `e2e-output/screenshots/`. `e2e-output/`, `playwright-report/` and `test-results/` are ignored by git.
