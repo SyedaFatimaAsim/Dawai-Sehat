@@ -1,3 +1,4 @@
+using DawaiSehat.Care;
 using DawaiSehat.Care.Data;
 using DawaiSehat.Care.Data.Outbox;
 using DawaiSehat.Care.Domain;
@@ -5,6 +6,7 @@ using DawaiSehat.Care.Features.Alerts;
 using DawaiSehat.Care.Features.Auth;
 using DawaiSehat.Care.Features.Medications;
 using DawaiSehat.Care.Features.Patients;
+using DawaiSehat.Care.Features.Today;
 using DawaiSehat.Care.Messaging;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
@@ -15,6 +17,7 @@ var builder = WebApplication.CreateBuilder(args);
 builder.AddServiceDefaults();
 
 builder.Services.AddOpenApi();
+builder.Services.AddDashboardCors(); // only used when Cors:AllowedOrigins is set (see below)
 builder.Services.AddSingleton(TimeProvider.System);
 
 // ValidateOnStart: a missing or short signing key stops the app at start, instead of failing at the first login.
@@ -104,6 +107,13 @@ if (app.Environment.IsDevelopment())
 
 app.MapDefaultEndpoints(); // /health/live and /health/ready always; /health and /alive in Development (see ServiceDefaults)
 
+// CORS only when origins are configured. Before UseHttpsRedirection and authentication: a browser preflight (OPTIONS)
+// carries no token and must be answered before the token check, and must not be redirected.
+if (CorsSetup.AllowedOrigins(app.Configuration).Length > 0)
+{
+    app.UseCors(CorsSetup.PolicyName);
+}
+
 app.UseHttpsRedirection();
 app.UseAuthentication();
 app.UseAuthorization();
@@ -113,6 +123,7 @@ app.MapAuth();
 app.MapPatients();
 app.MapMedications();
 app.MapAlerts();
+app.MapToday();
 
 var hasDatabase = !string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("care-db"));
 var migrateOnly = args.Contains("--migrate");

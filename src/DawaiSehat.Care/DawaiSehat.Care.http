@@ -147,6 +147,12 @@ Authorization: Bearer {{token}}
 
 ###
 
+# Today's status: each of your active patients with today's doses (Taken, Missed, Waiting or Upcoming).
+GET {{host}}/today
+Authorization: Bearer {{token}}
+
+###
+
 # Caregiver alerts (missed dose, unwell), newest first. Only your own patients' alerts. Optional: ?unseenOnly=true&take=20 (max 100).
 GET {{host}}/alerts
 Authorization: Bearer {{token}}

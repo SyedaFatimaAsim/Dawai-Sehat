@@ -363,3 +363,9 @@ MigrationBackup/
 FodyWeavers.xsd
 # Personal Visual Studio .http variables (real test phone number); never commit
 *.env.json.user
+
+# React dashboard (web/)
+web/dist/
+web/.env
+web/.env.*
+!web/.env.example

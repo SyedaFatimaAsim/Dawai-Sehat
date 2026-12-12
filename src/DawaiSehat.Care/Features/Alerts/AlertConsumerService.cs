@@ -4,7 +4,7 @@ using Npgsql;
 namespace DawaiSehat.Care.Features.Alerts;
 
 /// <summary>
-/// Background job: reads the "doses" topic (DoseMissed, PatientUnwell) and handles each message with
+/// Background job: reads the "doses" topic (DoseMissed, DoseTaken, PatientUnwell) and handles each message with
 /// <see cref="AlertEventHandler"/>. The Kafka offset is committed only AFTER the alert row is saved. If the app stops
 /// in between, Kafka delivers the message again and the handler skips it (it remembers the event id).
 /// A failed WhatsApp send does NOT block the topic: the alert row stays, the offset is committed, and AlertRetryService
