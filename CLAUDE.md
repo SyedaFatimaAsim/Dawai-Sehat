@@ -6,7 +6,7 @@ This is a portfolio project. The owner (Fatima) reviews every change as architec
 
 **The full product plan is in `docs/architecture.md`** (in English): features and phases, tech stack and why, the three services, Kafka topics, outbox, Redis, database tables and indexes, RAG, agent tools, safety rules and the 2-week build plan. Test cases are in `docs/testing/test-plan.md`. Read it before planning any feature, and follow its safety rules strictly.
 
-Done so far: solution layout, Reminder service with WhatsApp send and webhook verify/receive. Not done yet: Care and Prescription services, Identity/JWT, Kafka, RAG, deployment. Follow the build plan in section 12 of `docs/architecture.md`, one small task per pull request. The main branch is `master`.
+Done so far: the reminder loop end to end (Care service with Identity/JWT, patients, medicines and caregiver alerts; Reminder service with scheduler, webhook, reply parsing, second reminder and Missed; Kafka with an outbox in both services; React dashboard; Dockerfiles and health endpoints; Playwright end-to-end test). Not done yet: Prescription service (photo, Gemini, RAG), Gateway (YARP), Redis lock, voice, rate limiting. Deployment is done by Fatima, not by Claude. Follow the build plan in section 12 of `docs/architecture.md`, one small task per pull request. The main branch is `master`.
 
 ## Current state
 
@@ -27,6 +27,8 @@ Done so far: solution layout, Reminder service with WhatsApp send and webhook ve
 - Local testing uses a Visual Studio Dev Tunnel and `src/DawaiSehat.Reminder/DawaiSehat.Reminder.http`
 - Run and demo locally: `docs/run-locally.md` (AppHost, fake WhatsApp, short demo timers, simulating a reply with `web/e2e/send-reply.mjs`, troubleshooting); Playwright click-through test `npm run e2e` and the recorded demo `npm run e2e:demo` in `web/e2e/` (needs the stack running, not part of `npm test` or CI); video script in `docs/demo-script.md`
 - `Dockerfile` in `src/DawaiSehat.Care` and `src/DawaiSehat.Reminder` (multi-stage, .NET 10, non-root, port 8080, tzdata; build from the repo root). Health probes work in every environment: `/health/live` (no dependencies) and `/health/ready` (database connection, no details); `/health` and `/alive` stay Development only. `--migrate` works inside the image (command in `docs/deployment-handoff.md`)
+- `README.md` (repo root): what the project is, what works today, Mermaid architecture diagram, design decisions, quick start, honest known limits, docs index. Keep it true: update it when a feature is added or a limit is removed
+- `docs/testing/test-report.md`: readable test report built from the test plan (scope, environment, results by area, safety rules mapped to test IDs, flaky tests, what is not tested, defects found and fixed). Update the counts when tests are added
 
 ## Target architecture (build towards this step by step)
 

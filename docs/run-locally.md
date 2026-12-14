@@ -170,5 +170,14 @@ The signature does not match. The secret in `TEST_APP_SECRET` must be exactly th
 **The dose times are wrong on Windows (TZ gotcha).**
 The patient's time zone is `Asia/Karachi` (UTC+5, no daylight saving). The time zone of your Windows computer does not matter. When you need "Karachi time in 2 minutes" in a script, compute it from UTC plus 5 hours (the e2e test does this). Do not trust the `TZ` variable or the local clock of the computer.
 
+**Real Meta (`WhatsApp__UseFake=false`): the services log `FormatException` at every tick.**
+This happens when you copy values from `dotnet user-secrets list` into environment variables on Windows. Each line ends with an invisible carriage-return character (`\r`), and .NET refuses it in the `Authorization` header. Remove it when you copy (for example `tr -d '\r'`), or set the secrets with `dotnet user-secrets set` for each project instead of copying them into environment variables.
+
+**Real Meta: every send fails with `Unauthorized`, `code=190`, `OAuthException`.**
+The WhatsApp access token is expired or wrong. Temporary tokens from Meta's API Setup page last about 24 hours. Make a new token (a System User token does not expire), then run `dotnet user-secrets set "WhatsApp:Token" "<new token>" --project src/DawaiSehat.Reminder` (and for Care, if you set it there) and restart the AppHost. The service logs show only the Meta error code and type, never the token.
+
+**Real Meta: the patient's safety text after an unwell reply does not arrive.**
+That message is free text. Meta delivers free text only if the patient wrote to your business number in the last 24 hours. Template messages (reminders, caregiver alerts) have no such limit.
+
 **A dose never gets a reminder.**
 Reminders are sent only within 10 minutes after the dose time (no late catch-up). If you added the medicine after the time, use a time a few minutes ahead.

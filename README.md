@@ -1,0 +1,171 @@
+# Dawai Sehat
+
+[![CI](https://github.com/SyedaFatimaAsim/dawai-sehat/actions/workflows/ci.yml/badge.svg)](https://github.com/SyedaFatimaAsim/dawai-sehat/actions/workflows/ci.yml)
+
+A WhatsApp medicine reminder for elderly patients in Pakistan. It sends dose reminders in Roman Urdu, understands replies like "le li", and alerts a family caregiver when a dose is missed.
+
+**This is not a medical device and gives no medical advice.** It only follows the schedule a caregiver entered.
+
+This is a portfolio project. It is built in small pull requests, and every change is reviewed.
+
+## The problem
+
+Older people in Pakistan use WhatsApp far more than apps. Many medicine reminder apps need a download, and the family is often in another city or country. They do not know if a dose was missed.
+
+Dawai Sehat works like this:
+
+- The **patient** installs nothing. She gets a WhatsApp message and answers in plain Roman Urdu.
+- The **caregiver** (son or daughter) uses a small web dashboard to add the patient and medicines, and sees today's status and alerts.
+- If the patient does not answer, she is reminded once more. If there is still no answer, the caregiver gets a WhatsApp message and a dashboard alert.
+- If the patient writes that she feels unwell, she gets a fixed safety message at once (no advice, "call 1122 in an emergency") and the caregiver is alerted.
+
+## What works today
+
+The reminder loop works end to end, tested with a fake WhatsApp sender:
+
+1. A caregiver signs up, logs in, adds a patient and medicines with daily times (dashboard).
+2. At the dose time the Reminder service sends the approved WhatsApp template `dose_reminder`.
+3. The patient replies. The rule-based parser understands Roman Urdu and Urdu script ("le li", "baad mein", "nahi li", "seene mein dard"). The dose becomes Taken, or stays Pending. The patient gets a short fixed answer.
+4. No answer: after 30 minutes one second reminder. After 30 more minutes the dose becomes Missed.
+5. The Missed dose reaches the caregiver as a WhatsApp template message and as an alert on the dashboard. The caregiver can mark it seen.
+6. Today's screen shows each dose with a status word: Taken, Missed, Waiting, Upcoming or "No record".
+7. `STOP` opts the patient out. The scheduler skips her from then on.
+8. An unwell reply always gets the fixed safety message, even if the patient is opted out or has no open dose.
+
+A Playwright test clicks through the whole flow in a real browser (see the test report).
+
+## Architecture
+
+```mermaid
+flowchart LR
+    CG[Caregiver] --> WEB[Dashboard<br/>React]
+    WEB -->|HTTPS + JWT| CARE[Care service]
+    CARE --- CDB[(care_db)]
+    REM[Reminder service] --- RDB[(reminder_db)]
+
+    CARE -->|outbox| K1{{Kafka<br/>care.patients<br/>care.medications}}
+    K1 --> REM
+    REM -->|outbox| K2{{Kafka<br/>doses}}
+    K2 --> CARE
+
+    PAT[Patient on WhatsApp] <-->|templates and replies| META[Meta WhatsApp<br/>Cloud API]
+    META -->|signed webhook| REM
+    REM -->|reminders| META
+    CARE -->|caregiver alerts| META
+```
+
+- **Care** owns caregivers, patients, medicines, alerts and the "today" view. Login uses ASP.NET Core Identity and JWT.
+- **Reminder** owns the schedule copy, the scheduler, the webhook, reply parsing, follow-up and Missed.
+- The services never read each other's database. They talk through Kafka events. Each service writes its events to an **outbox** table in the same database transaction as the change, and a background job publishes them.
+- Topics: `care.patients` (`PatientRegistered`) and `care.medications` (`MedicationScheduleChanged`) from Care to Reminder. `doses` (`DoseTaken`, `DoseMissed`, `PatientUnwell`) from Reminder to Care.
+- The dashboard talks to Care only.
+
+Full design and the reasons: [docs/architecture.md](docs/architecture.md) and [ADR 001](docs/decisions/001-microservices.md).
+
+## Key design decisions
+
+| Decision | Why |
+|---|---|
+| Outbox in both services, at-least-once delivery, idempotent consumers | A change and its event are saved together, so an event is never lost when Kafka is down. Duplicates are possible, so every consumer records event ids in `processed_events` and skips repeats |
+| One database per service, no cross-service reads | Services can fail and change separately. Reminder keeps its own copy of the schedules, so reminders do not depend on Care being up |
+| Snapshot events (`MedicationScheduleChanged` holds all current medicines) | A late or repeated event cannot leave Reminder with half a schedule. An older snapshot never overwrites a newer one |
+| Guarded `UPDATE ... WHERE status = 'Pending'` | When a reply and the Missed timer race, exactly one wins, in the database, without locks in code |
+| Unique indexes decide duplicates (dose per patient and time, WhatsApp message id, alert per event) | The database is the single judge, also under parallel requests |
+| Safety messages do not depend on the dashboard or the outbox | The unwell message is sent first. A failing outbox or status write is logged but never blocks it |
+| Fake WhatsApp sender (`WhatsApp:UseFake`) | The app runs without Meta, and tests and CI never call real services |
+| Times stored as UTC (`timestamptz`), shown in Asia/Karachi | Medicine times are local wall-clock times in the patient's time zone and converted with IANA zones |
+| Reply parser is rules, not AI | Predictable and testable. If unsure, it asks a plain yes/no question. Unwell wins over every other meaning |
+
+## Tech stack
+
+- C# on .NET 10, ASP.NET Core minimal APIs, EF Core with PostgreSQL (Npgsql)
+- Kafka (Confluent.Kafka), transactional outbox
+- ASP.NET Core Identity and JWT
+- .NET Aspire (starts PostgreSQL, Kafka and the services with one command)
+- Meta WhatsApp Business Cloud API (approved templates)
+- React, TypeScript and Vite for the dashboard
+- Tests: xUnit, FluentAssertions, Testcontainers, WebApplicationFactory, Vitest, Playwright
+- GitHub Actions for CI, Docker for the service images
+
+## Repository layout
+
+```
+src/
+  DawaiSehat.Care/            caregivers, patients, medicines, alerts, today view
+  DawaiSehat.Reminder/        scheduler, webhook, reply parsing, follow-up, outbox
+  DawaiSehat.Contracts/       event records and topic names only
+  DawaiSehat.ServiceDefaults/ shared setup (health, telemetry)
+  DawaiSehat.AppHost/         .NET Aspire: local run of everything
+tests/
+  DawaiSehat.Care.Tests/
+  DawaiSehat.Reminder.Tests/
+web/                          React dashboard, Vitest tests, Playwright e2e
+docs/                         architecture, guides, test plan and report
+```
+
+Each service is one project with feature folders and a `Domain/` folder, plus one test project.
+
+## Quick start
+
+You need the .NET 10 SDK, Docker Desktop (running), Node 24 and git. No Meta account is needed: WhatsApp is faked.
+
+Short version (the full steps, timers for a demo and troubleshooting are in [docs/run-locally.md](docs/run-locally.md)):
+
+```
+dotnet tool restore
+dotnet user-secrets set "Jwt:SigningKey" "<random text, at least 32 characters>" --project src/DawaiSehat.Care
+dotnet run --project src/DawaiSehat.AppHost --launch-profile http
+```
+
+In a second terminal: `cd web`, `npm ci`, `npm run dev`, then open http://localhost:5173.
+
+## Tests
+
+- `dotnet test` runs all .NET tests. The integration tests start PostgreSQL in Docker, so Docker must be running. `dotnet test --filter "Category!=Integration"` runs only the fast ones.
+- `npm test` in `web/` runs the dashboard tests.
+- Results, how to run the end-to-end test, safety coverage and known gaps: [docs/testing/test-report.md](docs/testing/test-report.md).
+- Last verified counts (12 Dec 2026): Reminder 384, Care 357, dashboard 31. All passing.
+
+## Demo video
+
+A recorded click-through (about 8 to 10 minutes, no sound) is made by `npm run e2e:demo`. The file is not stored in git. Link: _to be added by the owner_. The scene list is in [docs/demo-script.md](docs/demo-script.md).
+
+## Safety and privacy rules
+
+- No medical advice, no diagnosis. An unwell reply gets a fixed text, not an AI answer.
+- A caregiver sees only their own patients. Another caregiver's patient gives 404, the same as a missing one.
+- Logs hold ids, counts and error types. They never hold phone numbers, names, medicine names or message text.
+- No secrets in code, config files or commits. Locally they live in `dotnet user-secrets`, in production in environment variables.
+- Only placeholder numbers like `92XXXXXXXXXX` appear in code, tests and docs.
+- The webhook checks the Meta signature and fails closed if no app secret is set.
+- Message text is data, never an instruction. The parser has no way to act on text.
+
+## Known limits and next steps
+
+Not built yet:
+
+- **Prescription service** (photo, Gemini, RAG over a medicine catalog). Medicines are added by hand.
+- **Gateway (YARP).** The dashboard calls Care directly.
+- **Redis lock.** Run exactly one Reminder instance and one Care instance for now.
+- **Voice notes.** A voice message is stored and ignored.
+- **Rate limiting** on login and signup. Only account lockout (5 failures) exists.
+- **Dashboard:** no edit or delete of patients. Medicines can be added and deleted.
+- **STOP restart.** An opted-out patient cannot opt in again yet. STOP works in English only; Urdu words wait for a review.
+- **Cleanup jobs** for `outbox_messages` and `processed_events`. They grow forever.
+- **Welcome and consent message** is built as a template but not sent automatically.
+- **Real Meta end to end.** The automated tests use the fake sender. One manual run with real Meta was done on 14 Dec 2026: the reminder, the missed-dose caregiver alert and the unwell caregiver alert all reached a real phone. Real webhooks coming from Meta, voice messages and a long-running deployment are not verified.
+- Deployment is done by the owner. This repository provides Dockerfiles, health endpoints and [docs/deployment-handoff.md](docs/deployment-handoff.md).
+
+Known accepted gaps in the follow-up logic (all listed in the hand-off notes): a reply after a dose became Missed is not linked to it; a dose whose first reminder never went out stays Pending; a crash between the unwell message and its outbox write loses that alert; a failing reply handler is not retried.
+
+## Documentation
+
+| Document | What it holds |
+|---|---|
+| [docs/architecture.md](docs/architecture.md) | Product plan, services, topics, data, safety rules, build plan |
+| [docs/run-locally.md](docs/run-locally.md) | Run everything on one computer, simulate a reply, run the tests |
+| [docs/demo-script.md](docs/demo-script.md) | Scenes of the demo video |
+| [docs/deployment-handoff.md](docs/deployment-handoff.md) | Dockerfiles, health checks, settings and secret names, migrations, topics |
+| [docs/testing/test-plan.md](docs/testing/test-plan.md) | Every test case with ID, status and test name |
+| [docs/testing/test-report.md](docs/testing/test-report.md) | Results, safety coverage, flaky tests, gaps |
+| [docs/decisions/001-microservices.md](docs/decisions/001-microservices.md) | Why three services |
