@@ -138,4 +138,42 @@ public class DoseEventStore(ReminderDbContext db, TimeProvider clock)
             throw;
         }
     }
+
+    /// <summary>The welcome message is tried at most this many times per patient (claimed attempts).</summary>
+    public const int MaxWelcomeAttempts = 5;
+
+    /// <summary>
+    /// Takes one welcome attempt for the patient BEFORE the message is sent. One guarded UPDATE decides: it changes the row
+    /// only while the patient is still not welcomed, the attempts are still the number the caller saw (so two callers with the same view cannot both win), still active, not opted out and under the cap. Exactly one row changed
+    /// = this caller may send; 0 = somebody else was faster or the patient left (STOP) in the meantime.
+    /// </summary>
+    public async Task<bool> ClaimWelcomeAttemptAsync(Guid patientId, int seenAttempts, CancellationToken cancellationToken)
+    {
+        var changed = await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE patients SET welcome_attempts = welcome_attempts + 1
+            WHERE id = {patientId} AND welcomed_at IS NULL AND welcome_attempts = {seenAttempts} AND welcome_attempts < {MaxWelcomeAttempts}
+              AND opted_out_at IS NULL AND is_active
+            """, cancellationToken);
+        return changed == 1;
+    }
+
+    /// <summary>
+    /// Gives up the welcome for this patient for good (for example the name can never be a valid template parameter):
+    /// sets the attempts to the cap, so no later tick tries again and no attempts are burnt on a sure failure.
+    /// </summary>
+    public async Task SkipWelcomeAsync(Guid patientId, CancellationToken cancellationToken)
+    {
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE patients SET welcome_attempts = {MaxWelcomeAttempts} WHERE id = {patientId} AND welcomed_at IS NULL
+            """, cancellationToken);
+    }
+
+    /// <summary>Called AFTER the welcome was sent. Guarded, so the first success time is never overwritten.</summary>
+    public async Task MarkWelcomedAsync(Guid patientId, CancellationToken cancellationToken)
+    {
+        var now = clock.GetUtcNow().ToUniversalTime();
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE patients SET welcomed_at = {now} WHERE id = {patientId} AND welcomed_at IS NULL
+            """, cancellationToken);
+    }
 }

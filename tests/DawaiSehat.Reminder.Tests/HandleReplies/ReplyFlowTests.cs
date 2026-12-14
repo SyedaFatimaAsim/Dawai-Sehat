@@ -135,7 +135,7 @@ public class ReplyFlowTests(PostgresFixture postgres) : IAsyncLifetime
         db.Patients.Add(new PatientRow
         {
             Id = id, Name = "Ammi Jaan", WhatsappNumber = number, Language = "ur", TimeZone = "Asia/Karachi",
-            IsActive = active, OptedOutAt = optedOutAt, AppliedAt = T0,
+            IsActive = active, OptedOutAt = optedOutAt, AppliedAt = T0, WelcomedAt = T0, // already welcomed: these tests are not about the welcome
         });
         await db.SaveChangesAsync();
     }

@@ -434,6 +434,28 @@ Run with `npm test` in `web/`. Fake `fetch`, no real Care service.
 | RM-79 | Integration | Dose already Taken by another reply | Dose Taken earlier with another reply time, then "le li" | Not Pending: no answer, no event | P2 | Passing | ReplyFlowTests.Taken_WhenAnotherReplyAlreadyMadeTheDoseTaken_IsNotAnsweredAgain |
 | RM-80 | Unit | Schedule-sync consumer finds new topics within 5 seconds | Read `KafkaEventConsumer.CreateConfig`: `topic.metadata.refresh.interval.ms` is 5000, group `reminder`, manual commit | Found by E2E-01: on a fresh Kafka the first medicine reached Reminder 3.5 minutes late (default 5 minute refresh) | P1 | Passing | KafkaConsumerConfigTests.CreateConfig_FindsNewTopicsQuickly |
 
+Welcome message (Reminder, migration `AddWelcome`):
+
+| ID | Type | Scenario | Steps | Expected result | Priority | Status | Test name |
+|---|---|---|---|---|---|---|---|
+| RM-81 | Integration | Welcome sent once | New patient (not welcomed), three ticks | One `welcome_consent` send with the patient name; `welcomed_at` set, 1 attempt; no second send | P1 | Passing | ReminderSchedulerTests.NewPatient_GetsTheWelcomeOnce_WithTheRightTemplate_AndNotAgainOnLaterTicks |
+| RM-82 | Integration | Opted-out and inactive | Both not welcomed, one tick | No send, no attempt counted | P1 | Passing | ReminderSchedulerTests.OptedOutAndInactivePatients_GetNoWelcome_AndNoAttemptIsCounted |
+| RM-83 | Integration | Already welcomed (backfilled) | `welcomed_at` set, one tick | No send | P1 | Passing | ReminderSchedulerTests.PatientAlreadyWelcomed_IsSkipped |
+| RM-84 | Integration | Failed welcome is retried | Sender fails once, then works | First tick counts 1 failure, later tick sends once, 2 attempts | P1 | Passing | ReminderSchedulerTests.FailedWelcome_IsRetriedOnALaterTick_AndSucceeds |
+| RM-85 | Integration | Attempts cap | Sender always fails, 6 ticks, then works | Stops at 5 attempts, nothing sent afterwards | P1 | Passing | ReminderSchedulerTests.WelcomeThatKeepsFailing_StopsAtFiveAttempts |
+| RM-86 | Safety | Failing welcome never blocks the dose | Welcome template throws, dose is due | Dose reminder still sent, one failure counted | P1 | Passing | ReminderSchedulerTests.FailingWelcome_DoesNotStopTheSameWelcomedPatientsDueDose |
+| RM-87 | Integration | Bad patient does not block others; timeout is not a shutdown | Patient A send times out, patient B fine | B welcomed, A not, tick finishes | P1 | Passing | ReminderSchedulerTests.PatientWhoseWelcomeThrows_DoesNotBlockOtherPatients_AndTimeoutIsNotAShutdown |
+| RM-88 | Safety | No private data in logs | Welcome failure and success | Log has patient ids only, no name or number | P1 | Passing | ReminderSchedulerTests.WelcomeLogs_HaveNoNameAndNoNumber |
+| RM-89 | Integration | Care event keeps welcome columns | `PatientRegistered` for a welcomed patient | Name updated, `welcomed_at` and attempts unchanged | P1 | Passing | ReminderSchedulerTests.PatientEventFromCare_KeepsWelcomedAtAndAttempts |
+| RM-90 | Integration | New patient from Care event | Event creates the patient, one tick | `welcomed_at` null before, welcome sent on the tick | P1 | Passing | ReminderSchedulerTests.PatientCreatedByCareEvent_IsNotWelcomed_AndGetsTheWelcomeOnTheNextTick |
+| RM-91 | Integration | Migration backfill | Patient inserted before `AddWelcome`, then migrate | `welcomed_at` set, attempts 0 | P1 | Passing | ReminderSchedulerTests.Migration_MarksPatientsThatAlreadyExistedAsWelcomed |
+| RM-92 | Safety | Welcome comes after dose work | Welcome patient first in line, another patient has a due dose | Dose reminder is sent before the welcome | P1 | Passing | ReminderSchedulerTests.Welcome_IsSentAfterTheDueDoseReminderOfAnotherPatient |
+| RM-93 | Integration | Welcome cap per tick | 7 new patients, two ticks | 5 welcomes in the first tick, all 7 after the second | P2 | Passing | ReminderSchedulerTests.Welcomes_AreCappedPerTick |
+| RM-94 | Integration | Empty name | Name is blank | Welcome skipped for good, no send, attempts set to the cap, logged once | P2 | Passing | ReminderSchedulerTests.EmptyName_SkipsTheWelcomeForGood_WithoutBurningAttempts_AndLogsOnce |
+| RM-95 | Integration | Sent but not recorded | Send works, saving `welcomed_at` fails (database trigger) | Log says "Welcome sent but not recorded", not "Welcome failed" | P2 | Passing | ReminderSchedulerTests.WelcomeSentButNotRecorded_IsLoggedAsSuch |
+| RM-96 | Integration | Parallel claim | Two claims at the same moment | Exactly one true, 1 attempt | P1 | Passing | ReminderSchedulerTests.ClaimWelcomeAttempt_TwoInParallel_ExactlyOneWins |
+| RM-97 | Integration | Claim refused | Opted-out, inactive, at 5 attempts, already welcomed | All false; attempts unchanged | P1 | Passing | ReminderSchedulerTests.ClaimWelcomeAttempt_IsRefused_ForOptedOut_Inactive_AtTheCap_AndWelcomed |
+
 ### 3.6 Prescription RAG (Prescription Service)
 
 | ID | Level | Scenario | Steps / input | Expected result | Priority | Status | Test name |

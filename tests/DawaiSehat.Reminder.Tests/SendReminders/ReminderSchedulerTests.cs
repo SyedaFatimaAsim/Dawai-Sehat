@@ -10,6 +10,8 @@ using DawaiSehat.Reminder.Tests.Integration;
 using DawaiSehat.Reminder.Tests.Messaging;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -19,7 +21,7 @@ using static DawaiSehat.Reminder.Tests.SyncSchedules.Events;
 
 namespace DawaiSehat.Reminder.Tests.SendReminders;
 
-// Test plan: DS-08, DS-11, RM-25 to RM-31, RM-48 to RM-55, RM-68 to RM-70. Real PostgreSQL (Docker must be running); fixed clock, fake sender, no real waiting.
+// Test plan: DS-08, DS-11, RM-25 to RM-31, RM-48 to RM-55, RM-68 to RM-70, RM-81 to RM-97. Real PostgreSQL (Docker must be running); fixed clock, fake sender, no real waiting.
 [Collection("postgres")]
 [Trait("Category", "Integration")]
 public class ReminderSchedulerTests(PostgresFixture postgres)
@@ -53,7 +55,7 @@ public class ReminderSchedulerTests(PostgresFixture postgres)
         {
             if (TimeoutFor.Contains(phoneNumber)) throw new TaskCanceledException("The request timed out");
             if (FailFor.Contains(phoneNumber)) throw new HttpRequestException("Meta says no for " + phoneNumber);
-            if (FailForMedicines.Contains(template.BodyParameters[1])) throw new HttpRequestException("Meta says no for a medicine");
+            if (template.BodyParameters.Count > 1 && FailForMedicines.Contains(template.BodyParameters[1])) throw new HttpRequestException("Meta says no for a medicine");
             lock (Sent) Sent.Add((phoneNumber, template)); // parallel scheduler runs share this sender
             return Task.CompletedTask;
         }
@@ -127,13 +129,16 @@ public class ReminderSchedulerTests(PostgresFixture postgres)
     }
 
     private static async Task AddPatient(string cs, Guid id, string number = NumberA, string name = "Ammi Jaan", bool active = true,
-        DateTimeOffset? optedOutAt = null, string zone = "Asia/Karachi", params (string Medicine, string? Strength, string Time)[] medicines)
+        DateTimeOffset? optedOutAt = null, string zone = "Asia/Karachi", bool welcomed = true, int welcomeAttempts = 0,
+        params (string Medicine, string? Strength, string Time)[] medicines)
     {
         await using var db = PostgresFixture.CreateContext(cs);
         db.Patients.Add(new PatientRow
         {
             Id = id, Name = name, WhatsappNumber = number, Language = "ur", TimeZone = zone,
             IsActive = active, OptedOutAt = optedOutAt, AppliedAt = T0,
+            // Most tests are not about the welcome, so their patients count as already welcomed.
+            WelcomedAt = welcomed ? T0 : null, WelcomeAttempts = welcomeAttempts,
         });
         foreach (var (medicine, strength, time) in medicines)
         {
@@ -666,5 +671,330 @@ public class ReminderSchedulerTests(PostgresFixture postgres)
         marked.Should().BeFalse();
         (await h.Doses()).Single().Status.Should().Be(DoseStatus.Taken);
         (await h.Outbox()).Should().BeEmpty();
+    }
+
+    // ---- welcome message (RM-81 to RM-97) ----
+
+    private static async Task<PatientRow> ReadPatient(string cs, Guid id)
+    {
+        await using var db = PostgresFixture.CreateContext(cs);
+        return await db.Patients.AsNoTracking().SingleAsync(p => p.Id == id);
+    }
+
+    [Fact] // RM-81
+    public async Task NewPatient_GetsTheWelcomeOnce_WithTheRightTemplate_AndNotAgainOnLaterTicks()
+    {
+        var (h, cs) = await NewHarness();
+        await AddPatient(cs, PatientA, welcomed: false);
+
+        await h.RunOnce();
+        h.Clock.Now = At0803.AddSeconds(30);
+        await h.RunOnce();
+        await h.RunOnce();
+
+        var (number, template) = h.Sender.Sent.Should().ContainSingle().Subject;
+        number.Should().Be(NumberA);
+        template.Name.Should().Be(TemplateNames.Welcome);
+        template.BodyParameters.Should().Equal("Ammi Jaan");
+        var row = await ReadPatient(cs, PatientA);
+        row.WelcomedAt.Should().Be(At0803);
+        row.WelcomeAttempts.Should().Be(1);
+    }
+
+    [Fact] // RM-82
+    public async Task OptedOutAndInactivePatients_GetNoWelcome_AndNoAttemptIsCounted()
+    {
+        var (h, cs) = await NewHarness();
+        await AddPatient(cs, PatientA, NumberA, active: false, welcomed: false);
+        await AddPatient(cs, PatientB, NumberB, optedOutAt: At0803.AddDays(-1), welcomed: false);
+
+        await h.RunOnce();
+
+        h.Sender.Sent.Should().BeEmpty();
+        (await ReadPatient(cs, PatientA)).WelcomeAttempts.Should().Be(0);
+        (await ReadPatient(cs, PatientB)).WelcomeAttempts.Should().Be(0);
+    }
+
+    [Fact] // RM-83
+    public async Task PatientAlreadyWelcomed_IsSkipped()
+    {
+        var (h, cs) = await NewHarness();
+        await AddPatient(cs, PatientA, welcomed: true);
+
+        await h.RunOnce();
+
+        h.Sender.Sent.Should().BeEmpty();
+        (await ReadPatient(cs, PatientA)).WelcomeAttempts.Should().Be(0);
+    }
+
+    [Fact] // RM-84
+    public async Task FailedWelcome_IsRetriedOnALaterTick_AndSucceeds()
+    {
+        var (h, cs) = await NewHarness();
+        await AddPatient(cs, PatientA, welcomed: false);
+        h.Sender.FailFor.Add(NumberA);
+
+        await h.RunOnce(expectedFailures: 1);
+        (await ReadPatient(cs, PatientA)).WelcomedAt.Should().BeNull();
+
+        h.Sender.FailFor.Clear();
+        h.Clock.Now = At0803.AddSeconds(30);
+        await h.RunOnce();
+        await h.RunOnce();
+
+        h.Sender.Sent.Should().ContainSingle().Which.Template.Name.Should().Be(TemplateNames.Welcome);
+        var row = await ReadPatient(cs, PatientA);
+        row.WelcomedAt.Should().Be(At0803.AddSeconds(30));
+        row.WelcomeAttempts.Should().Be(2);
+    }
+
+    [Fact] // RM-85
+    public async Task WelcomeThatKeepsFailing_StopsAtFiveAttempts()
+    {
+        var (h, cs) = await NewHarness();
+        await AddPatient(cs, PatientA, welcomed: false);
+        h.Sender.FailFor.Add(NumberA);
+
+        for (var i = 0; i < DoseEventStore.MaxWelcomeAttempts; i++) await h.RunOnce(expectedFailures: 1);
+        await h.RunOnce(); // the sixth tick does not try any more
+        h.Sender.FailFor.Clear();
+        await h.RunOnce();
+
+        h.Sender.Sent.Should().BeEmpty();
+        var row = await ReadPatient(cs, PatientA);
+        row.WelcomeAttempts.Should().Be(5);
+        row.WelcomedAt.Should().BeNull();
+    }
+
+    [Fact] // RM-86
+    public async Task FailingWelcome_DoesNotStopTheSameWelcomedPatientsDueDose()
+    {
+        var (h, cs) = await NewHarness();
+        await AddPatient(cs, PatientA, welcomed: false, medicines: PanadolAndBrufen);
+
+        // Make only the welcome fail: the sender throws for the welcome template, not for the dose reminder.
+        var failing = new WelcomeFailingSender(h.Sender);
+        await RunWith(h, cs, failing, expectedFailures: 1);
+
+        var dose = (await h.Doses()).Should().ContainSingle().Subject;
+        dose.RemindersSent.Should().Be(1);
+        h.Sender.Sent.Should().ContainSingle().Which.Template.Name.Should().Be(TemplateNames.DoseReminder);
+    }
+
+    [Fact] // RM-87
+    public async Task PatientWhoseWelcomeThrows_DoesNotBlockOtherPatients_AndTimeoutIsNotAShutdown()
+    {
+        var (h, cs) = await NewHarness();
+        await AddPatient(cs, PatientA, NumberA, "Ammi Jaan", welcomed: false);
+        await AddPatient(cs, PatientB, NumberB, "Abba Jee", welcomed: false);
+        h.Sender.TimeoutFor.Add(NumberA);
+
+        await h.RunOnce(expectedFailures: 1);
+
+        h.Sender.Sent.Should().ContainSingle().Which.Number.Should().Be(NumberB);
+        (await ReadPatient(cs, PatientB)).WelcomedAt.Should().NotBeNull();
+        (await ReadPatient(cs, PatientA)).WelcomedAt.Should().BeNull();
+    }
+
+    [Fact] // RM-88
+    public async Task WelcomeLogs_HaveNoNameAndNoNumber()
+    {
+        var (h, cs) = await NewHarness();
+        await AddPatient(cs, PatientA, NumberA, "Ammi Jaan", welcomed: false);
+        await AddPatient(cs, PatientB, NumberB, "Abba Jee", welcomed: false);
+        h.Sender.FailFor.Add(NumberA);
+
+        await h.RunOnce(expectedFailures: 1);
+
+        h.Log.AllText.Should().Contain(PatientA.ToString()).And.Contain(PatientB.ToString());
+        h.Log.AllText.Should().NotContain(NumberA).And.NotContain(NumberB).And.NotContain("Ammi").And.NotContain("Abba");
+    }
+
+    [Fact] // RM-89
+    public async Task PatientEventFromCare_KeepsWelcomedAtAndAttempts()
+    {
+        var (_, cs) = await NewHarness();
+        await AddPatient(cs, PatientA, welcomed: true, welcomeAttempts: 2);
+
+        await using (var db = PostgresFixture.CreateContext(cs))
+        {
+            await new ScheduleEventHandler(db, TimeProvider.System, NullLogger<ScheduleEventHandler>.Instance)
+                .HandleAsync(Topics.Patients, Serialize(Patient(PatientA, T0.AddMinutes(5), name: "New Name")), CancellationToken.None);
+        }
+
+        var row = await ReadPatient(cs, PatientA);
+        row.Name.Should().Be("New Name");
+        row.WelcomedAt.Should().Be(T0);
+        row.WelcomeAttempts.Should().Be(2);
+    }
+
+    [Fact] // RM-90: a patient that arrives through Care's event is new = not welcomed, and gets the welcome on the next tick
+    public async Task PatientCreatedByCareEvent_IsNotWelcomed_AndGetsTheWelcomeOnTheNextTick()
+    {
+        var (h, cs) = await NewHarness();
+        await using (var db = PostgresFixture.CreateContext(cs))
+        {
+            await new ScheduleEventHandler(db, TimeProvider.System, NullLogger<ScheduleEventHandler>.Instance)
+                .HandleAsync(Topics.Patients, Serialize(Patient(PatientA, T0, name: "Ammi Jaan", number: NumberA)), CancellationToken.None);
+        }
+        var created = await ReadPatient(cs, PatientA);
+        created.WelcomedAt.Should().BeNull();
+        created.WelcomeAttempts.Should().Be(0);
+
+        await h.RunOnce();
+
+        h.Sender.Sent.Should().ContainSingle().Which.Template.Name.Should().Be(TemplateNames.Welcome);
+    }
+
+    [Fact] // RM-91: patients that exist before the migration count as welcomed
+    public async Task Migration_MarksPatientsThatAlreadyExistedAsWelcomed()
+    {
+        var cs = await postgres.CreateEmptyDatabaseAsync();
+        await using var db = PostgresFixture.CreateContext(cs);
+        var migrator = db.GetService<IMigrator>();
+        var all = db.Database.GetMigrations().ToList();
+        var before = all[all.FindIndex(m => m.EndsWith("_AddWelcome")) - 1]; // the schema before AddWelcome
+        await migrator.MigrateAsync(before);
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO patients (id, name, whatsapp_number, language, time_zone, is_active, applied_at)
+            VALUES ({PatientA}, 'Ammi Jaan', {NumberA}, 'ur', 'Asia/Karachi', true, {T0})
+            """);
+
+        await migrator.MigrateAsync();
+
+        var row = await ReadPatient(cs, PatientA);
+        row.WelcomedAt.Should().NotBeNull();
+        row.WelcomeAttempts.Should().Be(0);
+    }
+
+    [Fact] // RM-92: welcomes come after all dose work, even when the welcome patient is first in line
+    public async Task Welcome_IsSentAfterTheDueDoseReminderOfAnotherPatient()
+    {
+        var (h, cs) = await NewHarness();
+        await AddPatient(cs, PatientA, NumberA, "Ammi Jaan", welcomed: false);
+        await AddPatient(cs, PatientB, NumberB, "Abba Jee", medicines: PanadolAndBrufen);
+
+        await h.RunOnce();
+
+        h.Sender.Sent.Select(s => s.Template.Name).Should().Equal(TemplateNames.DoseReminder, TemplateNames.Welcome);
+    }
+
+    [Fact] // RM-93: only five welcomes per tick, the rest on the next tick
+    public async Task Welcomes_AreCappedPerTick()
+    {
+        var (h, cs) = await NewHarness();
+        for (var i = 1; i <= 7; i++)
+            await AddPatient(cs, Guid.NewGuid(), "92000000010" + i, welcomed: false);
+
+        await h.RunOnce();
+        h.Sender.Sent.Should().HaveCount(ReminderScheduler.MaxWelcomesPerTick);
+
+        await h.RunOnce();
+        h.Sender.Sent.Should().HaveCount(7);
+        h.Sender.Sent.Select(s => s.Number).Distinct().Should().HaveCount(7);
+    }
+
+    [Fact] // RM-94
+    public async Task EmptyName_SkipsTheWelcomeForGood_WithoutBurningAttempts_AndLogsOnce()
+    {
+        var (h, cs) = await NewHarness();
+        await AddPatient(cs, PatientA, NumberA, name: " ", welcomed: false);
+
+        await h.RunOnce(expectedFailures: 1);
+        await h.RunOnce();
+        await h.RunOnce();
+
+        h.Sender.Sent.Should().BeEmpty();
+        var row = await ReadPatient(cs, PatientA);
+        row.WelcomedAt.Should().BeNull();
+        row.WelcomeAttempts.Should().Be(DoseEventStore.MaxWelcomeAttempts);
+        h.Log.AllText.Split("Welcome skipped for good").Length.Should().Be(2); // exactly one line
+    }
+
+    [Fact] // RM-95
+    public async Task WelcomeSentButNotRecorded_IsLoggedAsSuch()
+    {
+        var (h, cs) = await NewHarness();
+        await AddPatient(cs, PatientA, NumberA, welcomed: false);
+        await using (var db = PostgresFixture.CreateContext(cs))
+        {
+            // The send works, but saving welcomed_at fails.
+            await db.Database.ExecuteSqlRawAsync("""
+                CREATE FUNCTION block_welcomed() RETURNS trigger AS $$ BEGIN
+                    IF NEW.welcomed_at IS NOT NULL THEN RAISE EXCEPTION 'blocked'; END IF; RETURN NEW; END $$ LANGUAGE plpgsql;
+                CREATE TRIGGER trg_block_welcomed BEFORE UPDATE ON patients FOR EACH ROW EXECUTE FUNCTION block_welcomed();
+                """);
+        }
+
+        await h.RunOnce(expectedFailures: 1);
+
+        h.Sender.Sent.Should().ContainSingle();
+        h.Log.AllText.Should().Contain("Welcome sent but not recorded").And.NotContain("Welcome failed");
+    }
+
+    // ---- guarded claim, store level (RM-96, RM-97) ----
+
+    [Fact] // RM-96
+    public async Task ClaimWelcomeAttempt_TwoInParallel_ExactlyOneWins()
+    {
+        var (h, cs) = await NewHarness();
+        await AddPatient(cs, PatientA, welcomed: false);
+
+        var results = await Task.WhenAll(Enumerable.Range(0, 2).Select(async _ =>
+        {
+            await using var db = PostgresFixture.CreateContext(cs);
+            return await new DoseEventStore(db, h.Clock).ClaimWelcomeAttemptAsync(PatientA, 0, CancellationToken.None);
+        }));
+
+        results.Count(r => r).Should().Be(1);
+        (await ReadPatient(cs, PatientA)).WelcomeAttempts.Should().Be(1);
+    }
+
+    [Fact] // RM-97
+    public async Task ClaimWelcomeAttempt_IsRefused_ForOptedOut_Inactive_AtTheCap_AndWelcomed()
+    {
+        var (h, cs) = await NewHarness();
+        await AddPatient(cs, PatientA, NumberA, optedOutAt: At0803, welcomed: false);
+        await AddPatient(cs, PatientB, NumberB, active: false, welcomed: false);
+        var capped = Guid.NewGuid();
+        await AddPatient(cs, capped, "920000000003", welcomed: false, welcomeAttempts: DoseEventStore.MaxWelcomeAttempts);
+        var done = Guid.NewGuid();
+        await AddPatient(cs, done, "920000000004", welcomed: true);
+
+        await using var db = PostgresFixture.CreateContext(cs);
+        var store = new DoseEventStore(db, h.Clock);
+        foreach (var (id, seen) in new[] { (PatientA, 0), (PatientB, 0), (capped, DoseEventStore.MaxWelcomeAttempts), (done, 0) })
+            (await store.ClaimWelcomeAttemptAsync(id, seen, CancellationToken.None)).Should().BeFalse();
+
+        (await ReadPatient(cs, PatientA)).WelcomeAttempts.Should().Be(0);
+        (await ReadPatient(cs, PatientB)).WelcomeAttempts.Should().Be(0);
+        (await ReadPatient(cs, capped)).WelcomeAttempts.Should().Be(DoseEventStore.MaxWelcomeAttempts);
+    }
+
+    /// <summary>Throws only for the welcome template; everything else goes to the inner recording sender.</summary>
+    private sealed class WelcomeFailingSender(RecordingSender inner) : IWhatsappSender
+    {
+        public Task SendMessageAsync(string phoneNumber, string message) => throw new NotSupportedException();
+
+        public Task SendTemplateAsync(string phoneNumber, TemplateMessage template) =>
+            template.Name == TemplateNames.Welcome
+                ? throw new HttpRequestException("Meta says no for the welcome")
+                : inner.SendTemplateAsync(phoneNumber, template);
+    }
+
+    private static async Task RunWith(Harness h, string cs, IWhatsappSender sender, int expectedFailures)
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<TimeProvider>(h.Clock);
+        services.AddSingleton(sender);
+        services.AddSingleton(new WhatsappTemplates(Options.Create(new WhatsappOptions())));
+        services.AddDbContext<ReminderDbContext>(o => o.UseNpgsql(cs));
+        services.AddScoped<DoseEventStore>();
+        using var provider = services.BuildServiceProvider();
+
+        var scheduler = new ReminderScheduler(provider.GetRequiredService<IServiceScopeFactory>(), h.Clock,
+            Options.Create(new ReminderSchedulerOptions()), h.Log);
+        var result = await scheduler.RunOnceAsync(CancellationToken.None);
+        result.Failed.Should().Be(expectedFailures, h.Log.AllText);
     }
 }

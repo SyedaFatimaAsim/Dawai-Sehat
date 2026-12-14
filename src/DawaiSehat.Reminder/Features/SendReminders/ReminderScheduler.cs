@@ -100,6 +100,13 @@ public class ReminderScheduler(
             total += await EscalatePatientAsync(scope.ServiceProvider, patient, cancellationToken);
         }
 
+        // Welcomes come LAST: all dose work of this tick is already done, so a slow welcome can never delay a reminder.
+        // At most MaxWelcomesPerTick patients per tick, so a slow sender cannot hold the tick for long either.
+        foreach (var patient in patients.Where(NeedsWelcome).Take(MaxWelcomesPerTick))
+        {
+            total += await WelcomePatientAsync(scope.ServiceProvider, patient, cancellationToken);
+        }
+
         if (total.Sent > 0)
             logger.LogInformation("Reminder tick: {Count} reminders sent", total.Sent);
         if (total.Missed > 0)
@@ -109,6 +116,71 @@ public class ReminderScheduler(
 
         return total;
     }
+
+    /// <summary>
+    /// Sends the welcome_consent template once to a new patient (active, not opted out, not yet welcomed, fewer than
+    /// <see cref="DoseEventStore.MaxWelcomeAttempts"/> tries). Runs AFTER all dose reminders and follow-ups of the tick and
+    /// for at most <see cref="MaxWelcomesPerTick"/> patients, so it can never delay a reminder, neither by an error nor by
+    /// time (the Meta call also has a 10 second timeout). Every error stays in here, is logged (patient id and error type
+    /// only) and counted as one failure. A failed send is tried again on a later tick until the cap. The template is built
+    /// first (a name that can never be valid ends the welcome for good, without burning attempts), then the attempt is
+    /// claimed in the database BEFORE sending, so two runs at the same moment cannot both send. If the app dies between
+    /// send and mark, the next tick may send once more (a double welcome is safer than none); the cap still ends it.
+    /// </summary>
+    private async Task<TickResult> WelcomePatientAsync(IServiceProvider services, PatientRow patient, CancellationToken cancellationToken)
+    {
+        var store = services.GetRequiredService<DoseEventStore>();
+        try
+        {
+            TemplateMessage template;
+            try
+            {
+                template = services.GetRequiredService<WhatsappTemplates>().Welcome(patient.Name);
+            }
+            catch (ArgumentException)
+            {
+                // Empty or too long name: it will never work, so stop for good (no 5 useless attempts).
+                logger.LogError("Welcome skipped for good, the patient name is not usable: patient {PatientId}", patient.Id);
+                await store.SkipWelcomeAsync(patient.Id, cancellationToken);
+                return new TickResult(0, 1);
+            }
+
+            if (!await store.ClaimWelcomeAttemptAsync(patient.Id, patient.WelcomeAttempts, cancellationToken)) return new TickResult(0, 0);
+            await services.GetRequiredService<IWhatsappSender>().SendTemplateAsync(patient.WhatsappNumber, template);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogError("Welcome failed for patient {PatientId}: {ErrorType}", patient.Id, ex.GetType().Name);
+            return new TickResult(0, 1);
+        }
+
+        // The message is out. A failure from here on is a database problem, not a send problem.
+        try
+        {
+            await store.MarkWelcomedAsync(patient.Id, cancellationToken);
+            logger.LogInformation("Welcome sent: patient {PatientId}", patient.Id);
+            return new TickResult(0, 0);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogError("Welcome sent but not recorded for patient {PatientId}: {ErrorType}", patient.Id, ex.GetType().Name);
+            return new TickResult(0, 1);
+        }
+    }
+
+    /// <summary>The most patients that get a welcome in one tick. The rest wait for the next tick.</summary>
+    public const int MaxWelcomesPerTick = 5;
+
+    private static bool NeedsWelcome(PatientRow patient) =>
+        patient.WelcomedAt is null && patient.WelcomeAttempts < DoseEventStore.MaxWelcomeAttempts;
 
     /// <summary>
     /// Sends the due reminders of one patient. A failing dose is counted and logged, and the next dose of the same

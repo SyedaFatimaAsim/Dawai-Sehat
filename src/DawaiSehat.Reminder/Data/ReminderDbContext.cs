@@ -54,6 +54,8 @@ public class ReminderDbContext(DbContextOptions<ReminderDbContext> options) : Db
             e.Property(x => x.TimeZone).HasColumnName("time_zone").HasMaxLength(FieldLimits.TimeZone).IsRequired();
             e.Property(x => x.IsActive).HasColumnName("is_active");
             e.Property(x => x.OptedOutAt).HasColumnName("opted_out_at");
+            e.Property(x => x.WelcomedAt).HasColumnName("welcomed_at");
+            e.Property(x => x.WelcomeAttempts).HasColumnName("welcome_attempts").HasDefaultValue(0);
             e.Property(x => x.AppliedAt).HasColumnName("applied_at");
         });
 
