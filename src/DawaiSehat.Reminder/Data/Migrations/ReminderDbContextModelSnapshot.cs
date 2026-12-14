@@ -217,6 +217,16 @@ namespace DawaiSehat.Reminder.Data.Migrations
                         .HasColumnType("character varying(64)")
                         .HasColumnName("time_zone");
 
+                    b.Property<int>("WelcomeAttempts")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("welcome_attempts");
+
+                    b.Property<DateTimeOffset?>("WelcomedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("welcomed_at");
+
                     b.Property<string>("WhatsappNumber")
                         .IsRequired()
                         .HasMaxLength(32)

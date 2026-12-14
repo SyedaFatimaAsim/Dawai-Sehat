@@ -152,7 +152,7 @@ Not built yet:
 - **Dashboard:** no edit or delete of patients. Medicines can be added and deleted.
 - **STOP restart.** An opted-out patient cannot opt in again yet. STOP works in English only; Urdu words wait for a review.
 - **Cleanup jobs** for `outbox_messages` and `processed_events`. They grow forever.
-- **Welcome and consent message** is built as a template but not sent automatically.
+- **Welcome and consent message** is sent once to each new patient (template `welcome_consent`, up to 5 attempts). There is no restart path after STOP yet.
 - **Real Meta end to end.** The automated tests use the fake sender. One manual run with real Meta was done on 14 Dec 2026: the reminder, the missed-dose caregiver alert and the unwell caregiver alert all reached a real phone. Real webhooks coming from Meta, voice messages and a long-running deployment are not verified.
 - Deployment is done by the owner. This repository provides Dockerfiles, health endpoints and [docs/deployment-handoff.md](docs/deployment-handoff.md).
 

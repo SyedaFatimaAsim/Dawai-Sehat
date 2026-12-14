@@ -21,6 +21,15 @@ public class PatientRow
     /// </summary>
     public DateTimeOffset? OptedOutAt { get; set; }
 
+    /// <summary>
+    /// When the welcome_consent message was sent. Null = not yet. Only Reminder owns this value: patient events from Care
+    /// never touch it. Rows that existed when the column was added were marked as welcomed by the migration.
+    /// </summary>
+    public DateTimeOffset? WelcomedAt { get; set; }
+
+    /// <summary>How many welcome sends were tried (claimed). The scheduler stops at <c>DoseEventStore.MaxWelcomeAttempts</c>.</summary>
+    public int WelcomeAttempts { get; set; }
+
     /// <summary>OccurredAt of the newest patient event applied. An older event arriving later is ignored.</summary>
     public DateTimeOffset AppliedAt { get; set; }
 }

@@ -54,6 +54,8 @@ else
     {
         var opt = sp.GetRequiredService<IOptions<WhatsappOptions>>().Value;
         client.BaseAddress = new Uri($"https://graph.facebook.com/{opt.ApiVersion}/{opt.PhoneNumberId}/");
+        // A hanging Meta call must not hold a scheduler tick or a webhook request for long (HttpClient default is 100 s).
+        client.Timeout = TimeSpan.FromSeconds(10);
         client.DefaultRequestHeaders.Authorization =
             new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", opt.Token);
     });
