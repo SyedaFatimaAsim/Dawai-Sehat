@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
 import type { Medication, Patient } from "../types";
+import { Loading } from "./Feedback";
 import { FormError } from "./FormError";
 import { MedicationForm } from "./MedicationForm";
 import { MedicationList } from "./MedicationList";
@@ -53,10 +54,11 @@ export function PatientDetailPage({ patientId, onBack }: { patientId: string; on
     <section>
       <button className="link" onClick={onBack}>&larr; All patients</button>
       <FormError error={error} />
+      {patient === null && !error && <Loading what="patient" />}
       {patient && (
         <>
           <h2>{patient.name}</h2>
-          {!patient.isActive && <p><strong>Archived</strong> - no reminders are sent.</p>}
+          {!patient.isActive && <p className="notice"><strong>Archived</strong> - no reminders are sent.</p>}
           <p className="muted">
             {patient.whatsappNumber} &middot; {patient.language === "ur" ? "Urdu" : "English"} &middot; {patient.timeZone}
           </p>
@@ -70,18 +72,18 @@ export function PatientDetailPage({ patientId, onBack }: { patientId: string; on
               }}
             />
           ) : (
-            <p>
-              <button disabled={busy} onClick={() => setEditing(true)}>Edit</button>{" "}
+            <div className="actions">
+              <button disabled={busy} onClick={() => setEditing(true)}>Edit</button>
               {patient.isActive ? (
-                <button disabled={busy} onClick={() => archive(patient)}>Archive</button>
+                <button className="danger" disabled={busy} onClick={() => archive(patient)}>Archive</button>
               ) : (
                 <button disabled={busy} onClick={() => change(() => api.restorePatient(patient.id))}>Restore</button>
               )}
-            </p>
+            </div>
           )}
         </>
       )}
-      <h3>Medicines</h3>
+      <h3 className="section-title">Medicines</h3>
       {medications && <MedicationList patientId={patientId} medications={medications} onChanged={load} />}
       {patient?.isActive && <MedicationForm patientId={patientId} onCreated={load} />}
       {patient && !patient.isActive && <p className="muted">Restore the patient to add medicines.</p>}

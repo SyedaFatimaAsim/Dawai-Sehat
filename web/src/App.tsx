@@ -9,6 +9,12 @@ import { TodayPage } from "./components/TodayPage";
 // No router library: the screen is plain state. "patient" needs the id of the patient to show.
 type Screen = { name: "today" } | { name: "patients" } | { name: "alerts" } | { name: "patient"; patientId: string };
 
+const navItems = [
+  { name: "today", label: "Today" },
+  { name: "patients", label: "Patients" },
+  { name: "alerts", label: "Alerts" },
+] as const;
+
 export function App() {
   const [loggedIn, setLoggedIn] = useState(hasToken());
   const [screen, setScreen] = useState<Screen>({ name: "today" });
@@ -25,18 +31,29 @@ export function App() {
     setLoggedIn(false);
   }
 
+  const current = screen.name === "patient" ? "patients" : screen.name;
+
   if (!loggedIn) return <AuthScreen onLoggedIn={() => setLoggedIn(true)} />;
 
   return (
     <div className="app">
       <header className="topbar">
-        <strong>Dawai Sehat</strong>
-        <nav>
-          <button onClick={() => setScreen({ name: "today" })}>Today</button>
-          <button onClick={() => setScreen({ name: "patients" })}>Patients</button>
-          <button onClick={() => setScreen({ name: "alerts" })}>Alerts</button>
-          <button className="logout" onClick={logOut}>Log out</button>
-        </nav>
+        <div className="topbar-inner">
+          <span className="brand">Dawai Sehat</span>
+          <nav className="nav" aria-label="Main">
+            {/* The patient detail screen belongs to "Patients", so that item stays marked. */}
+            {navItems.map(({ name, label }) => (
+              <button
+                key={name}
+                aria-current={current === name ? "page" : undefined}
+                onClick={() => setScreen({ name } as Screen)}
+              >
+                {label}
+              </button>
+            ))}
+            <button className="logout" onClick={logOut}>Log out</button>
+          </nav>
+        </div>
       </header>
       <main>
         {screen.name === "today" && <TodayPage />}

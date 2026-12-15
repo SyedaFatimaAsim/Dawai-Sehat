@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { formatKarachi } from "../time";
 import type { Alert } from "../types";
+import { EmptyState, Loading } from "./Feedback";
 import { FormError } from "./FormError";
 
 const REFRESH_MILLISECONDS = 15_000;
@@ -60,24 +61,37 @@ export function AlertsPage() {
 
   return (
     <section>
-      <h2>Alerts</h2>
-      <label className="inline">
+      <div className="page-head">
+        <h2>Alerts</h2>
+        <label className="inline">
         <input type="checkbox" checked={unseenOnly} onChange={(e) => setUnseenOnly(e.target.checked)} />
-        Show unseen only
-      </label>
+          Show unseen only
+        </label>
+      </div>
       <FormError error={error} />
-      {alerts?.length === 0 && <p>No alerts.</p>}
+      {alerts === null && !error && <Loading what="alerts" />}
+      {alerts?.length === 0 && <EmptyState>No alerts.</EmptyState>}
       <ul className="list">
         {alerts?.map((alert) => (
           <li key={alert.id} className={alert.seenAt ? "seen" : "unseen"}>
-            <strong>{alert.patientName}</strong> - {typeText[alert.type]}
+            <div className="card-head">
+              <span><strong className="card-title">{alert.patientName}</strong> - {typeText[alert.type]}</span>
+              <span className={alert.seenAt ? "badge badge-seen" : "badge badge-unseen"}>{alert.seenAt ? "Seen" : "Unseen"}</span>
+            </div>
             {/* An unwell message has no dose, so there is nothing to list: no "not listed" line for it. */}
             {(alert.medicines || alert.type === "Missed") && <div>{alert.medicines ?? "Medicines not listed"}</div>}
             <div className="muted">
               {alert.scheduledAt ? `Dose time: ${formatKarachi(alert.scheduledAt)}` : `Raised: ${formatKarachi(alert.createdAt)}`}
             </div>
-            <div className="muted">WhatsApp message to you: {alert.whatsappSent ? "sent" : "not sent"}</div>
-            {!alert.seenAt && <button onClick={() => markSeen(alert)}>Mark seen</button>}
+            <div className="muted">
+              WhatsApp message to you:{" "}
+              <span className={alert.whatsappSent ? "badge badge-taken" : "badge badge-missed"}>{alert.whatsappSent ? "sent" : "not sent"}</span>
+            </div>
+            {!alert.seenAt && (
+              <div className="actions">
+                <button onClick={() => markSeen(alert)}>Mark seen</button>
+              </div>
+            )}
           </li>
         ))}
       </ul>

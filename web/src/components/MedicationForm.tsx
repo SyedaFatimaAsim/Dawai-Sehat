@@ -130,7 +130,7 @@ export function MedicationForm({ patientId, onCreated }: { patientId: string; on
         <input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} />
       </label>
       <FormError error={error} />
-      <button type="submit" disabled={busy}>Add medicine</button>
+      <button type="submit" className="primary" disabled={busy} aria-busy={busy}>Add medicine</button>
     </form>
   );
 }

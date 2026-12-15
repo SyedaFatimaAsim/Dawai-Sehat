@@ -36,6 +36,17 @@ describe("App", () => {
     expect(await screen.findByRole("heading", { name: "Today" })).toBeInTheDocument();
   });
 
+  // WEB-46
+  it("marks the open screen in the navigation, and keeps Patients marked on a patient page", async () => {
+    render(<App />);
+    expect(await screen.findByRole("button", { name: "Today" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("button", { name: "Alerts" })).not.toHaveAttribute("aria-current");
+
+    await userEvent.click(screen.getByRole("button", { name: "Patients" }));
+    expect(screen.getByRole("button", { name: "Patients" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("button", { name: "Today" })).not.toHaveAttribute("aria-current");
+  });
+
   // WEB-30
   it("Log out forgets the token and shows the login screen", async () => {
     render(<App />);

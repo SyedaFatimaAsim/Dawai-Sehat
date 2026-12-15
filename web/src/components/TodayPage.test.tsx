@@ -40,6 +40,21 @@ describe("TodayPage", () => {
     expect(items[4]).not.toHaveTextContent("Missed");
   });
 
+  // WEB-48
+  it("shows a loading message until the first answer, and an error instead of it when the server fails", async () => {
+    vi.spyOn(api, "getToday").mockResolvedValue(today);
+    const { unmount } = render(<TodayPage />);
+    expect(screen.getByRole("status")).toHaveTextContent("Loading today's doses");
+    await screen.findByText("Test Patient");
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    unmount();
+
+    vi.spyOn(api, "getToday").mockRejectedValue(new ApiError(0, "Cannot reach the server."));
+    render(<TodayPage />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Cannot reach the server.");
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
   // WEB-21
   it("gives each status its own style, besides the text", async () => {
     vi.spyOn(api, "getToday").mockResolvedValue(today);

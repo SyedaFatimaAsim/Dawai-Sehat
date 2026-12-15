@@ -34,6 +34,19 @@ describe("AlertsPage", () => {
     expect(item).toHaveTextContent("WhatsApp message to you: not sent");
   });
 
+  // WEB-47
+  it("shows Unseen or Seen as text on every alert, and a loading message before the first answer", async () => {
+    vi.spyOn(api, "listAlerts").mockResolvedValue([alert, { ...alert, id: "a2", seenAt: "2030-01-01T05:00:00Z" }]);
+    render(<AlertsPage />);
+
+    expect(screen.getByRole("status")).toHaveTextContent("Loading alerts");
+    const [unseen, seen] = await screen.findAllByRole("listitem");
+    expect(unseen).toHaveTextContent("Unseen");
+    expect(seen).toHaveTextContent("Seen");
+    expect(seen).not.toHaveTextContent("Unseen");
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
   // WEB-31: found by the e2e run. An unwell alert has no medicines; it must not say "Medicines not listed"
   it("does not write 'Medicines not listed' for an unwell alert without a dose", async () => {
     vi.spyOn(api, "listAlerts").mockResolvedValue([{ ...alert, type: "Unwell", scheduledAt: null, medicines: null }]);
