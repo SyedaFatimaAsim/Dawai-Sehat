@@ -40,7 +40,7 @@ public class CorsTests
         response.Headers.GetValues("Access-Control-Allow-Origin").Should().ContainSingle().Which.Should().Be(Dashboard);
         string.Join(",", response.Headers.GetValues("Access-Control-Allow-Headers")).ToLowerInvariant()
             .Should().Contain("authorization").And.Contain("content-type");
-        string.Join(",", response.Headers.GetValues("Access-Control-Allow-Methods")).Should().Contain("DELETE");
+        string.Join(",", response.Headers.GetValues("Access-Control-Allow-Methods")).Should().Contain("DELETE").And.Contain("PUT");
         response.Headers.Contains("Access-Control-Allow-Credentials").Should().BeFalse();
     }
 
@@ -70,12 +70,12 @@ public class CorsTests
     {
         using var app = Create(Dashboard);
 
-        var put = await app.CreateClient().SendAsync(Preflight(Dashboard, method: "PUT"));
+        var put = await app.CreateClient().SendAsync(Preflight(Dashboard, method: "PATCH"));
         var header = await app.CreateClient().SendAsync(Preflight(Dashboard, headers: "x-secret"));
 
         // The browser enforces Allow-Methods and Allow-Headers, so the lists must not contain what we did not allow.
         put.Headers.TryGetValues("Access-Control-Allow-Methods", out var allowedMethods).Should().BeTrue("the preflight answer must list the allowed methods");
-        string.Join(",", allowedMethods!).Should().NotContain("PUT");
+        string.Join(",", allowedMethods!).Should().NotContain("PATCH");
         header.Headers.TryGetValues("Access-Control-Allow-Headers", out var allowedHeaders).Should().BeTrue("the preflight answer must list the allowed headers");
         string.Join(",", allowedHeaders!).ToLowerInvariant().Should().NotContain("x-secret");
     }

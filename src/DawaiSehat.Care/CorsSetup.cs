@@ -32,7 +32,7 @@ public static class CorsSetup
             options.AddPolicy(PolicyName, policy => policy
                 .WithOrigins(AllowedOrigins(configuration))
                 .WithHeaders("Authorization", "Content-Type")
-                .WithMethods("GET", "POST", "DELETE")
+                .WithMethods("GET", "POST", "PUT", "DELETE")
                 .DisallowCredentials()));
     }
 }
