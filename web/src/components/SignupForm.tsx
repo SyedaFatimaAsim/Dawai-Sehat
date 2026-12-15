@@ -52,7 +52,7 @@ export function SignupForm({ onLoggedIn }: { onLoggedIn: () => void }) {
         />
       </label>
       <FormError error={error} />
-      <button type="submit" disabled={busy}>Sign up</button>
+      <button type="submit" className="primary" disabled={busy} aria-busy={busy}>Sign up</button>
     </form>
   );
 }

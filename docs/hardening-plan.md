@@ -1,0 +1,135 @@
+# Hardening plan: rate limiting, single-instance limits, data cleanup
+
+Status: **plan only, nothing is built yet.** Each of the three parts becomes its own small pull request (order at the end). This page is written so the choices can be explained: for each part there is the problem, the options, the choice and why, the tests and the risks.
+
+Why now: the reminder loop works end to end, but three things are true today that would hurt in production (see "Known limits" in `README.md`):
+
+1. Anyone can call `POST /auth/login` as often as they like (password guessing, cost).
+2. Only one instance of each service may run. A second instance would send every reminder twice.
+3. Some tables grow forever, and one of them (`inbound_messages`) holds patient message text, which is personal data.
+
+---
+
+## 1. Rate limiting
+
+### Problem
+No limit on any endpoint. Lockout after 5 failed logins protects one account, but not signup spam, a guessing attack over many accounts, or (later) the prescription upload that costs money per Gemini call.
+
+### Choice
+The ASP.NET Core built-in rate limiter (`AddRateLimiter` + `UseRateLimiter`). No Redis, no new package.
+
+| Endpoint group | Key | Limit (config, not code) | Why |
+|---|---|---|---|
+| `POST /auth/login` | client IP | 10 per minute | slows password guessing |
+| `POST /auth/signup` | client IP | 5 per hour | stops account spam |
+| Other authenticated writes (`POST/PUT/DELETE` on patients, medicines, `POST /alerts/{id}/seen`) | caregiver id from the JWT `sub` claim | 60 per minute | one broken script cannot flood the database |
+| Reads (`GET`) | caregiver id | 300 per minute | the dashboard polls every 15 s; limit is far above that |
+| `POST /prescriptions` (when built) | caregiver id | 10 per hour and a daily cap | each call costs money (Gemini) |
+| `POST /webhook` (Reminder) | **not limited** | - | Meta must always get 200; the signature check and the body-size limit already protect it |
+| `/health/*` | not limited | - | probes |
+
+- Fixed window per key, `429 Too Many Requests` with a `Retry-After` header and a short JSON body. The body never repeats the email or any input.
+- All numbers live in configuration (`RateLimiting:Login:PerMinute`, ...), so they can be changed without a deploy of code. A value of 0 turns that limit off (needed for tests and local demos; the e2e test signs up and logs in several times).
+- The dashboard shows a clear message for 429 ("Too many attempts, wait a minute").
+
+### The one detail that is easy to get wrong: the client IP
+Behind the AWS load balancer every request comes from the balancer's IP. If we key by `RemoteIpAddress` all users share one bucket and the first 10 logins of the minute lock everyone out. Fix: `UseForwardedHeaders` (`X-Forwarded-For`) with the **known proxy** configured (`ForwardedHeaders:KnownProxies` / network from the deployment). Never trust `X-Forwarded-For` from anyone else, otherwise an attacker can send a new fake IP on every request and never be limited. This setting goes into `docs/deployment-handoff.md` (names only) and is Fatima's deploy step.
+
+### Limit of the built-in limiter
+The counters live in memory of one process. With two Care instances each has its own counter (the effective limit doubles). That is acceptable for now (one instance). If more instances are needed, the counters must be shared (Redis); see part 2, option C.
+
+### Tests
+- Unit/API tests with a tiny limit (2 per window) and a fake `TimeProvider`: the 3rd call gets 429 and `Retry-After`; after the window it works again.
+- A different IP / different caregiver has its own bucket.
+- A spoofed `X-Forwarded-For` from an untrusted source does not change the bucket.
+- Limit 0 = off.
+- `POST /webhook` is never limited.
+
+### Risks
+- Wrong IP behind the balancer (above). Mitigation: documented setting plus a test.
+- Limits too tight for a real family (several caregivers behind one home router share an IP for login). 10 per minute per IP is chosen to allow that; it is configurable.
+
+---
+
+## 2. Single-instance limits
+
+### Problem
+Today exactly one instance of Care and one of Reminder must run. Which parts break with two?
+
+| Part | With 2 instances today | Fix |
+|---|---|---|
+| Reminder `ReminderScheduler` tick | both instances find the same due dose. The unique index on `dose_events (patient_id, scheduled_at)` stops a duplicate row, but both may still try to send the reminder | **A. Postgres advisory lock** per tick |
+| Reminder and Care `OutboxPublisher` | both read the same unsent rows and publish them twice | **B. `FOR UPDATE SKIP LOCKED`** when claiming a batch |
+| Care `AlertRetryService` | each attempt is already claimed in the database first | nothing to do |
+| Kafka consumers (Care and Reminder) | consumer groups give each partition to one member | nothing to do (idempotent handlers already exist) |
+| Rate limiter counters | per instance | only with Redis (option C) |
+
+### Options for the scheduler lock
+- **A. Postgres advisory lock (chosen).** At the start of a tick: `SELECT pg_try_advisory_lock(<fixed key>)`. If it returns false another instance runs this tick, so skip it. Release at the end (or let the connection close). No new technology, works with the database we already have, survives a crashed instance (the lock goes away when its connection ends).
+- B. Redis lock (the original idea in `docs/architecture.md` section 4). Also fine, but adds Redis only for this one job. Redis stays an option, mainly for shared rate limiting.
+- C. Leader election in Aspire/Kubernetes. Too much for this project.
+
+The architecture document will get one line: "scheduler lock = Postgres advisory lock; Redis is optional".
+
+### Outbox claim
+Change the publisher query to claim rows inside a short transaction:
+`SELECT ... FROM outbox_messages WHERE sent_at IS NULL ORDER BY created_at LIMIT n FOR UPDATE SKIP LOCKED`.
+A second instance skips rows the first one holds. Publish, set `sent_at`, commit. Trade-off: a crash after Kafka accepted but before commit publishes the row again. That is at-least-once, which the consumers already handle (`processed_events`).
+Note the per-patient order: with `SKIP LOCKED` two instances can publish two events of the same patient in the other order. Reminder's staleness rule (`OccurredAt`) already ignores an older snapshot, so this is safe for the patient and schedule events. `DoseTaken` / `DoseMissed` in Care keep their "Taken beats Missed" rule.
+
+### Tests
+Two scheduler instances and two publishers on one real database (Testcontainers):
+- each due dose is reminded exactly once;
+- each outbox row is published exactly once (fake producer counts);
+- when the instance holding the lock stops, the other takes over on the next tick.
+
+### Risks
+- A held advisory lock must use one dedicated connection for the whole tick; with connection pooling a lock can "stay behind" on a pooled connection. Mitigation: take and release it on the same open connection inside one `using` block.
+- Long ticks (slow Meta) hold the lock longer; ticks are already bounded by the 10 s send timeout and the cap per tick.
+
+---
+
+## 3. Data cleanup (retention)
+
+### Problem
+No row is ever deleted. Tables grow, and `inbound_messages` keeps what patients typed, longer than needed.
+
+### Choice
+One small background job per service (`RetentionService`), config section `Retention:*`, deleting old rows in batches (1000 per tick, then wait) using the indexed timestamp column, so it never holds a long lock.
+
+| Table (service) | Keep | Reason |
+|---|---|---|
+| `outbox_messages`, sent rows (both) | 7 days | already in Kafka; only useful for debugging |
+| `processed_events` (both) | 30 days | **must be longer than the Kafka topic retention**, otherwise an old redelivered event would be applied twice |
+| `inbound_messages` (Reminder) | 30 days | patient message text is personal data; needed only to debug and to dedupe webhook retries (Meta retries for a short time) |
+| `dose_status` (Care) | 90 days | only today's screen needs it; a later 7-day adherence view needs far less than 90 days |
+| `caregiver_alerts` (Care) | 180 days | alert history screen |
+| `dose_events` (Reminder) | **kept** | this is the adherence history |
+| patients, schedules, medicines | kept | master data |
+
+Each job can be turned off (`Retention:Enabled=false`) and each period changed. The numbers are proposals and **need Fatima's decision**, especially the privacy ones (`inbound_messages`).
+
+### Privacy note
+Deleting old inbound text is the main reason to do this: less personal data stored for less time. When "delete a prescription" and a hard patient delete come later, they will follow the same idea.
+
+### Tests
+Fixed `TimeProvider`: rows older than the period are deleted, newer rows stay, unsent outbox rows are never deleted, batch size is respected (more rows than one batch need several ticks), disabled = nothing deleted, the job survives a database error and tries again.
+
+### Risks
+- A too-short `processed_events` period causes duplicate effects after a Kafka replay. Mitigation: the period is documented next to the topic retention in `docs/deployment-handoff.md`.
+- Deleting in one big statement locks the table. Mitigation: batches.
+
+---
+
+## Order of work (small PRs)
+
+1. `feature/rate-limiting` (Care first; Reminder only needs it for no endpoint, since the webhook stays unlimited).
+2. `feature/single-instance-safety`: outbox `SKIP LOCKED`, then scheduler advisory lock, with the two-instance tests.
+3. `feature/retention-cleanup`.
+
+None of these is on the critical path for the 8 Dec deadline demo (already reached); they matter before real users and before running more than one instance. Prescription (F4) is built first as agreed; these three follow, or earlier if Fatima prefers.
+
+## Decisions needed from Fatima
+- Are the retention periods acceptable (especially 30 days for `inbound_messages`)?
+- Rate-limit numbers: keep the proposal or change?
+- Confirm Postgres advisory lock instead of Redis for the scheduler.

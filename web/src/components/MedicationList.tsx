@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api } from "../api";
 import type { Medication } from "../types";
+import { EmptyState } from "./Feedback";
 import { FormError } from "./FormError";
 
 const instructionText = {
@@ -37,7 +38,7 @@ export function MedicationList({
     }
   }
 
-  if (medications.length === 0) return <p>No medicines yet.</p>;
+  if (medications.length === 0) return <EmptyState>No medicines yet.</EmptyState>;
 
   return (
     <>
@@ -45,10 +46,11 @@ export function MedicationList({
       <ul className="list">
         {medications.map((medication) => (
           <li key={medication.id}>
-            <strong>{medication.name}</strong>
-            {medication.strength && ` ${medication.strength}`}
-            {" - "}
-            {medication.doseQuantity} per dose, {instructionText[medication.instructions]}
+            <div className="card-title">
+              {medication.name}
+              {medication.strength && ` ${medication.strength}`}
+            </div>
+            <div>{medication.doseQuantity} per dose, {instructionText[medication.instructions]}</div>
             <div className="muted">
               {medication.schedules.map((s) => s.time).join(", ")}
               {/* All times of one medicine share the same days (the form sets one set of days), so the first schedule is enough. */}
@@ -56,7 +58,9 @@ export function MedicationList({
               {" - from "}{medication.startDate}
               {medication.endDate && ` to ${medication.endDate}`}
             </div>
-            <button onClick={() => remove(medication)} aria-label={`Delete ${medication.name}`}>Delete</button>
+            <div className="actions">
+              <button className="danger" onClick={() => remove(medication)} aria-label={`Delete ${medication.name}`}>Delete</button>
+            </div>
           </li>
         ))}
       </ul>

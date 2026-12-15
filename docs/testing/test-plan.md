@@ -359,6 +359,10 @@ Run with `npm test` in `web/`. Fake `fetch`, no real Care service.
 | WEB-43 | Web | Archived patient page | Open an archived patient | "Archived" label, Restore button works, no medicine form | P1 | Passing | PatientEditArchive.test.tsx: an archived patient shows the Archived label and Restore, and no medicine form |
 | WEB-44 | Web | Show archived toggle | Tick "Show archived" in the list | Archived patients appear with label and Restore; list asked with includeArchived true | P1 | Passing | PatientEditArchive.test.tsx: the list hides archived patients until Show archived is ticked, then offers Restore |
 | WEB-45 | Web | Stale list answer | Toggle Show archived while the older request is still slow | The newer list stays; the late older answer is ignored | P2 | Passing | PatientEditArchive.test.tsx: a slow answer for an older toggle state never overwrites the newer list |
+| WEB-46 | Web | Active navigation item | Open Today, then Patients, then one patient | The open screen's button has `aria-current="page"`; Patients stays marked on a patient page | P2 | Passing | App.test.tsx: marks the open screen in the navigation, and keeps Patients marked on a patient page |
+| WEB-47 | Web | Alert seen state and loading | Alerts with one unseen and one seen alert | "Loading alerts" status first; then "Unseen" / "Seen" written on each alert | P2 | Passing | AlertsPage.test.tsx: shows Unseen or Seen as text on every alert, and a loading message before the first answer |
+| WEB-48 | Web | Loading and error state | Today: slow answer, then server failure | Loading status before the first answer; on failure an alert with the error and no loading status | P2 | Passing | TodayPage.test.tsx: shows a loading message before the first answer, and an error instead of it when the server fails |
+| WEB-49 | Web | Alerts filter change | Alerts shown, then "Show unseen only" ticked while the new answer is pending | The old list is replaced by the "Loading alerts" status | P3 | Passing | AlertsPage.test.tsx: shows Loading instead of the old list when the filter changes |
 
 ### 3.5 Events and consumers
 

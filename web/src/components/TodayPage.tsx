@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { DoseStatus, TodayPatient } from "../types";
+import { EmptyState, Loading } from "./Feedback";
 import { FormError } from "./FormError";
 
 const REFRESH_MILLISECONDS = 15_000;
@@ -65,22 +66,28 @@ export function TodayPage() {
 
   return (
     <section>
-      <h2>Today</h2>
-      <button onClick={load}>Refresh now</button>
+      <div className="page-head">
+        <h2>Today</h2>
+        <button onClick={load}>Refresh now</button>
+      </div>
       <p className="muted">"No record" means the app has no answer for a dose whose time is long past. It does not mean the dose was missed: check the Alerts screen.</p>
       <FormError error={error} />
-      {patients?.length === 0 && <p>No patients yet.</p>}
+      {patients === null && !error && <Loading what="today's doses" />}
+      {patients?.length === 0 && <EmptyState>No patients yet.</EmptyState>}
       {patients?.map((patient) => (
         <div key={patient.patientId} className="today-patient">
           <h3>{patient.patientName}</h3>
           {patient.doses.length === 0 ? (
-            <p className="muted">No doses today.</p>
+            <EmptyState>No doses today.</EmptyState>
           ) : (
             <ul className="list">
               {patient.doses.map((dose) => (
                 <li key={dose.scheduledAt}>
-                  <strong>{dose.localTime}</strong> <span className={statusClass[dose.status]}>{statusText[dose.status]}</span>
-                  <div>{dose.medicines}</div>
+                  <div className="card-head">
+                    <span className="dose-time">{dose.localTime}</span>
+                    <span className={statusClass[dose.status]}>{statusText[dose.status]}</span>
+                  </div>
+                  <div className="dose-medicines">{dose.medicines}</div>
                 </li>
               ))}
             </ul>

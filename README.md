@@ -169,6 +169,7 @@ Known accepted gaps in the follow-up logic (all listed in the hand-off notes): a
 | [docs/run-locally.md](docs/run-locally.md) | Run everything on one computer, simulate a reply, run the tests |
 | [docs/demo-script.md](docs/demo-script.md) | Scenes of the demo video |
 | [docs/deployment-handoff.md](docs/deployment-handoff.md) | Dockerfiles, health checks, settings and secret names, migrations, topics |
+| [docs/hardening-plan.md](docs/hardening-plan.md) | Plan (not built yet): rate limiting, running more than one instance, data cleanup |
 | [docs/testing/test-plan.md](docs/testing/test-plan.md) | Every test case with ID, status and test name |
 | [docs/testing/test-report.md](docs/testing/test-report.md) | Results, safety coverage, flaky tests, gaps |
 | [docs/decisions/001-microservices.md](docs/decisions/001-microservices.md) | Why three services |

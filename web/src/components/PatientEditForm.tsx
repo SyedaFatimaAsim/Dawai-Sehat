@@ -56,8 +56,10 @@ export function PatientEditForm({
         <input value={timeZone} onChange={(e) => setTimeZone(e.target.value)} placeholder="Asia/Karachi" />
       </label>
       <FormError error={error} />
-      <button type="submit" disabled={busy}>Save</button>{" "}
-      <button type="button" onClick={onCancel}>Cancel</button>
+      <div className="actions">
+        <button type="submit" className="primary" disabled={busy} aria-busy={busy}>Save</button>
+        <button type="button" onClick={onCancel}>Cancel</button>
+      </div>
     </form>
   );
 }
