@@ -74,10 +74,19 @@ public class DoseEventStore(ReminderDbContext db, TimeProvider clock)
     }
 
     /// <summary>
+    /// A dose whose last reminder is older than this is never marked Missed (and so never alerts the caregiver).
+    /// It stays Pending. This protects against stale alerts: a patient archived and restored hours or days later must
+    /// not suddenly produce a "missed dose" alert for an old dose. Same length as the reply window (2 hours): after
+    /// that the patient's reply no longer counts for the dose either. Downtime longer than this loses the alert.
+    /// </summary>
+    public const int MissedMaxAgeMinutes = 120;
+
+    /// <summary>
     /// Pending doses of this patient that are ready for Missed, oldest first:
     /// (a) two reminders, the last one at least <paramref name="missedAfterMinutes"/> ago, or
     /// (b) one reminder that is older than <paramref name="secondReminderAfterMinutes"/> + <see cref="EscalationGraceMinutes"/>
     ///     (the second reminder was too late to send, for example after downtime): Missed without another message.
+    /// Doses whose last reminder is older than <see cref="MissedMaxAgeMinutes"/> are left out (never escalated).
     /// </summary>
     public Task<List<DoseToEscalate>> FindDosesToMarkMissedAsync(Guid patientId, int secondReminderAfterMinutes, int missedAfterMinutes,
         CancellationToken cancellationToken)
@@ -85,8 +94,10 @@ public class DoseEventStore(ReminderDbContext db, TimeProvider clock)
         var now = clock.GetUtcNow().ToUniversalTime();
         var afterSecond = now.AddMinutes(-missedAfterMinutes);
         var tooLateForSecond = now.AddMinutes(-(secondReminderAfterMinutes + EscalationGraceMinutes));
+        var tooOld = now.AddMinutes(-MissedMaxAgeMinutes);
         return db.DoseEvents.AsNoTracking()
             .Where(d => d.PatientId == patientId && d.Status == DoseStatus.Pending
+                        && d.LastSentAt > tooOld
                         && ((d.RemindersSent == 2 && d.LastSentAt <= afterSecond)
                             || (d.RemindersSent == 1 && d.LastSentAt <= tooLateForSecond)))
             .OrderBy(d => d.ScheduledAt)

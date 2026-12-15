@@ -15,7 +15,7 @@ Older people in Pakistan use WhatsApp far more than apps. Many medicine reminder
 Dawai Sehat works like this:
 
 - The **patient** installs nothing. She gets a WhatsApp message and answers in plain Roman Urdu.
-- The **caregiver** (son or daughter) uses a small web dashboard to add the patient and medicines, and sees today's status and alerts.
+- The **caregiver** (son or daughter) uses a small web dashboard to add and edit the patient (or archive it) and add medicines, and sees today's status and alerts.
 - If the patient does not answer, she is reminded once more. If there is still no answer, the caregiver gets a WhatsApp message and a dashboard alert.
 - If the patient writes that she feels unwell, she gets a fixed safety message at once (no advice, "call 1122 in an emergency") and the caregiver is alerted.
 
@@ -124,7 +124,7 @@ In a second terminal: `cd web`, `npm ci`, `npm run dev`, then open http://localh
 - `dotnet test` runs all .NET tests. The integration tests start PostgreSQL in Docker, so Docker must be running. `dotnet test --filter "Category!=Integration"` runs only the fast ones.
 - `npm test` in `web/` runs the dashboard tests.
 - Results, how to run the end-to-end test, safety coverage and known gaps: [docs/testing/test-report.md](docs/testing/test-report.md).
-- Last verified counts (12 Dec 2026): Reminder 384, Care 357, dashboard 31. All passing.
+- Last verified counts (15 Dec 2026): Reminder 406, Care 373, dashboard 37. All passing.
 
 ## Demo video
 
@@ -149,7 +149,10 @@ Not built yet:
 - **Redis lock.** Run exactly one Reminder instance and one Care instance for now.
 - **Voice notes.** A voice message is stored and ignored.
 - **Rate limiting** on login and signup. Only account lockout (5 failures) exists.
-- **Dashboard:** no edit or delete of patients. Medicines can be added and deleted.
+- **Patients are archived, not deleted.** A caregiver can edit name, language and time zone and archive or restore a patient, but cannot change the WhatsApp number or delete a patient for good. An archived patient keeps its number, so the number cannot be used for a new patient.
+  - Restore does not reverse STOP: an opted-out patient stays opted out. An archived patient's number stays reserved and there is no way to release it yet.
+  - Archive ordering relies on `OccurredAt` from one Care instance and clock (Reminder ignores an older event). Medicines can still be deleted for an archived patient.
+  - A dose is never marked Missed when its last reminder is older than 2 hours, so a late restore cannot alert about an old dose. The same rule means a Reminder downtime longer than 2 hours loses that Missed alert.
 - **STOP restart.** An opted-out patient cannot opt in again yet. STOP works in English only; Urdu words wait for a review.
 - **Cleanup jobs** for `outbox_messages` and `processed_events`. They grow forever.
 - **Welcome and consent message** is sent once to each new patient (template `welcome_consent`, up to 5 attempts). There is no restart path after STOP yet.

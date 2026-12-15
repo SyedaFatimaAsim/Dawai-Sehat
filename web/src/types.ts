@@ -87,3 +87,10 @@ export interface TodayPatient {
   patientName: string;
   doses: TodayDose[];
 }
+
+// Edit a patient: the WhatsApp number cannot be changed, so it is not part of this shape.
+export interface UpdatePatient {
+  name: string;
+  language: "ur" | "en";
+  timeZone?: string;
+}

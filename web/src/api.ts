@@ -1,4 +1,4 @@
-import type { Alert, LoginResult, Medication, NewMedication, NewPatient, Patient, Signup, TodayPatient } from "./types";
+import type { Alert, LoginResult, Medication, NewMedication, NewPatient, Patient, Signup, TodayPatient, UpdatePatient } from "./types";
 
 // The one place that talks to the Care service.
 // Local default = Care started with `dotnet run`. In a production build the address must be set: a build that
@@ -92,9 +92,13 @@ export const api = {
   signup: (body: Signup) => request<{ id: string }>("POST", "/auth/signup", body),
   login: (email: string, password: string) => request<LoginResult>("POST", "/auth/login", { email, password }),
 
-  listPatients: () => request<Patient[]>("GET", "/patients"),
+  listPatients: (includeArchived = false) =>
+    request<Patient[]>("GET", includeArchived ? "/patients?includeArchived=true" : "/patients"),
   getPatient: (id: string) => request<Patient>("GET", `/patients/${id}`),
   createPatient: (body: NewPatient) => request<{ id: string }>("POST", "/patients", body),
+  updatePatient: (id: string, body: UpdatePatient) => request<Patient>("PUT", `/patients/${id}`, body),
+  archivePatient: (id: string) => request<Patient>("POST", `/patients/${id}/archive`),
+  restorePatient: (id: string) => request<Patient>("POST", `/patients/${id}/restore`),
 
   listMedications: (patientId: string) => request<Medication[]>("GET", `/patients/${patientId}/medications`),
   createMedication: (patientId: string, body: NewMedication) =>
