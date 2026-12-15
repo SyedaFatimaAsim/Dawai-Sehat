@@ -41,7 +41,7 @@ describe("TodayPage", () => {
   });
 
   // WEB-48
-  it("shows a loading message until the first answer, and an error instead of it when the server fails", async () => {
+  it("shows a loading message before the first answer, and an error instead of it when the server fails", async () => {
     vi.spyOn(api, "getToday").mockResolvedValue(today);
     const { unmount } = render(<TodayPage />);
     expect(screen.getByRole("status")).toHaveTextContent("Loading today's doses");

@@ -80,6 +80,18 @@ describe("AlertsPage", () => {
     expect(api.listAlerts).toHaveBeenLastCalledWith(true);
   });
 
+  // WEB-49
+  it("shows Loading instead of the old list when the filter changes", async () => {
+    vi.spyOn(api, "listAlerts").mockResolvedValueOnce([alert]).mockReturnValue(new Promise(() => {}));
+    render(<AlertsPage />);
+    await screen.findByText("Test Patient");
+
+    await userEvent.click(screen.getByLabelText("Show unseen only"));
+
+    expect(screen.getByRole("status")).toHaveTextContent("Loading alerts");
+    expect(screen.queryByText("Test Patient")).not.toBeInTheDocument();
+  });
+
   // WEB-17
   it("refreshes every 15 seconds", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });

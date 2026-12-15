@@ -42,9 +42,18 @@ describe("App", () => {
     expect(await screen.findByRole("button", { name: "Today" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("button", { name: "Alerts" })).not.toHaveAttribute("aria-current");
 
+    // Open a patient: the page changes, but "Patients" stays the marked item.
+    const patient = { id: "p1", name: "Ammi Test", whatsappNumber: "92XXXXXXXXXX", language: "ur" as const, timeZone: "Asia/Karachi", isActive: true, createdAt: "2030-01-01T00:00:00Z" };
+    vi.spyOn(api, "listPatients").mockResolvedValue([patient]);
+    vi.spyOn(api, "getPatient").mockResolvedValue(patient);
+    vi.spyOn(api, "listMedications").mockResolvedValue([]);
     await userEvent.click(screen.getByRole("button", { name: "Patients" }));
     expect(screen.getByRole("button", { name: "Patients" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("button", { name: "Today" })).not.toHaveAttribute("aria-current");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Ammi Test" }));
+    expect(await screen.findByRole("heading", { name: "Ammi Test" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Patients" })).toHaveAttribute("aria-current", "page");
   });
 
   // WEB-30

@@ -64,7 +64,14 @@ export function AlertsPage() {
       <div className="page-head">
         <h2>Alerts</h2>
         <label className="inline">
-        <input type="checkbox" checked={unseenOnly} onChange={(e) => setUnseenOnly(e.target.checked)} />
+          <input
+            type="checkbox"
+            checked={unseenOnly}
+            onChange={(e) => {
+              setAlerts(null); // show "Loading" instead of the list of the other filter
+              setUnseenOnly(e.target.checked);
+            }}
+          />
           Show unseen only
         </label>
       </div>
