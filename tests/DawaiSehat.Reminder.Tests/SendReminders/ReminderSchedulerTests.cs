@@ -503,6 +503,34 @@ public class ReminderSchedulerTests(PostgresFixture postgres)
         (await h.Outbox()).Should().BeEmpty();
     }
 
+    [Theory] // RM-99
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task ArchivedThenRestoredMuchLater_NeverMarksTheOldDoseMissed_AndSendsNothing(int remindersBeforeArchive)
+    {
+        var (h, cs) = await NewHarness();
+        await AddPatient(cs, PatientA, medicines: PanadolAndBrufen);
+        await h.RunOnce();
+        if (remindersBeforeArchive == 2)
+        {
+            h.Clock.Now = SecondDue;
+            await h.RunOnce();
+        }
+        await h.SetPatient(PatientA, active: false); // archived
+        h.Clock.Now = MissedDue.AddHours(5);
+        await h.RunOnce();
+        var sentWhileArchived = h.Sender.Sent.Count;
+
+        await h.SetPatient(PatientA, active: true); // restored hours later
+        await h.RunOnce();
+
+        h.Sender.Sent.Should().HaveCount(sentWhileArchived).And.HaveCount(remindersBeforeArchive);
+        var dose = (await h.Doses()).Single();
+        dose.Status.Should().Be(DoseStatus.Pending);
+        dose.RemindersSent.Should().Be(remindersBeforeArchive);
+        (await h.Outbox()).Should().BeEmpty("a late restore must not alert the caregiver about an old dose");
+    }
+
     [Fact] // RM-53
     public async Task SecondSendFails_KeepsRemindersSentAtOne_AndTheNextTickRetriesOnce()
     {

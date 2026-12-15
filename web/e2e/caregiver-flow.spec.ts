@@ -216,6 +216,27 @@ test("caregiver: signup to missed-dose alert, with fake WhatsApp", async ({ page
     await page.setViewportSize({ width: 1280, height: 800 });
   });
 
+  await test.step("Edit the patient, archive, show archived, restore", async () => {
+    const newName = `${patientName} B`;
+    await openScreen(page, "Patients");
+    await page.getByRole("button", { name: patientName }).click();
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    await page.getByLabel("Patient name").fill(newName);
+    await page.getByRole("button", { name: "Save" }).click();
+    await expect(page.getByRole("heading", { name: newName })).toBeVisible();
+
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.getByRole("button", { name: "Archive" }).click();
+    await expect(page.getByText("Archived", { exact: true })).toBeVisible();
+
+    await openScreen(page, "Patients");
+    await expect(page.getByRole("button", { name: newName })).toHaveCount(0);
+    await page.getByLabel("Show archived").check();
+    await expect(page.getByRole("button", { name: newName })).toBeVisible();
+    await page.getByRole("button", { name: `Restore ${newName}` }).click();
+    await expect(page.getByRole("button", { name: `Restore ${newName}` })).toHaveCount(0);
+  });
+
   await test.step("Log out", async () => {
     await page.getByRole("button", { name: "Log out" }).click();
     await expect(page.getByRole("heading", { name: "Log in" })).toBeVisible();

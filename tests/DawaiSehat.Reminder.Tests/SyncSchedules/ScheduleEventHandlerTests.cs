@@ -250,6 +250,65 @@ public class ScheduleEventHandlerTests(PostgresFixture postgres)
         (await db.Patients.AsNoTracking().SingleAsync()).Name.Should().Be("Newer");
     }
 
+    [Fact] // RM-98
+    public async Task Patient_ArchiveThenRestoreEvents_ToggleIsActiveAndKeepOptOutAndWelcomeColumns()
+    {
+        var cs = await postgres.CreateMigratedDatabaseAsync();
+        await HandlePatient(cs, Patient(PatientA, T0));
+        var optedOutAt = T0.AddMinutes(1);
+        await using (var setup = PostgresFixture.CreateContext(cs))
+            await setup.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE patients SET opted_out_at = {optedOutAt}, welcomed_at = {T0}, welcome_attempts = 3 WHERE id = {PatientA}");
+
+        var archive = await HandlePatient(cs, Patient(PatientA, T0.AddMinutes(2), name: "Renamed", isActive: false));
+        await using (var db = PostgresFixture.CreateContext(cs))
+        {
+            var archived = await db.Patients.AsNoTracking().SingleAsync();
+            archive.Should().Be(HandleResult.Applied);
+            archived.IsActive.Should().BeFalse();
+            archived.Name.Should().Be("Renamed");
+        }
+
+        var restore = await HandlePatient(cs, Patient(PatientA, T0.AddMinutes(3), name: "Renamed", isActive: true));
+        await using var check = PostgresFixture.CreateContext(cs);
+        var restored = await check.Patients.AsNoTracking().SingleAsync();
+        restore.Should().Be(HandleResult.Applied);
+        restored.IsActive.Should().BeTrue();
+        restored.OptedOutAt.Should().Be(optedOutAt);
+        restored.WelcomedAt.Should().Be(T0);
+        restored.WelcomeAttempts.Should().Be(3);
+    }
+
+    [Fact] // RM-100
+    public async Task Patient_ArchiveThenOlderActiveEventArrivingLate_IsStaleAndPatientStaysArchived()
+    {
+        var cs = await postgres.CreateMigratedDatabaseAsync();
+        await HandlePatient(cs, Patient(PatientA, T0));
+        await HandlePatient(cs, Patient(PatientA, T0.AddMinutes(2), isActive: false));
+
+        var late = await HandlePatient(cs, Patient(PatientA, T0.AddMinutes(1), isActive: true));
+
+        late.Should().Be(HandleResult.Stale);
+        await using var db = PostgresFixture.CreateContext(cs);
+        (await db.Patients.AsNoTracking().SingleAsync()).IsActive.Should().BeFalse();
+    }
+
+    [Fact] // RM-101
+    public async Task Patient_TwoEventsWithTheSameOccurredAt_BothApplyAndTheLastToArriveWins()
+    {
+        var cs = await postgres.CreateMigratedDatabaseAsync();
+        await HandlePatient(cs, Patient(PatientA, T0));
+
+        var archive = await HandlePatient(cs, Patient(PatientA, T0.AddMinutes(1), isActive: false));
+        var restore = await HandlePatient(cs, Patient(PatientA, T0.AddMinutes(1), isActive: true)); // same OccurredAt
+
+        // The comparison is "<=": a tie is not stale. This documents the rule (see ScheduleEventHandler).
+        archive.Should().Be(HandleResult.Applied);
+        restore.Should().Be(HandleResult.Applied);
+        await using var db = PostgresFixture.CreateContext(cs);
+        (await db.Patients.AsNoTracking().SingleAsync()).IsActive.Should().BeTrue();
+    }
+
     [Fact] // RM-15
     public async Task Handler_Logs_NeverPhoneNameOrMedicineName()
     {

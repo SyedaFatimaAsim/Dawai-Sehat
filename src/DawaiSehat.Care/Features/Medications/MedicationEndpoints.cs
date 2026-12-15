@@ -47,7 +47,13 @@ public static class MedicationEndpoints
         // Lock the patient row first: changes to one patient's medicines run one after another, so the snapshot
         // below is never stale and outbox rows are written in commit order. The lock is held until Commit.
         await using var transaction = await db.Database.BeginTransactionAsync();
-        await LockPatient(db, patientId);
+        await PatientLock.AcquireAsync(db, patientId);
+
+        // Checked again inside the lock: an archive that ran at the same moment has committed by now.
+        // An archived patient gets no new medicines (restore the patient first).
+        var isActive = await db.Patients.AsNoTracking().Where(p => p.Id == patientId).Select(p => p.IsActive).SingleAsync();
+        if (!isActive)
+            return Results.Conflict(new { error = "This patient is archived. Restore the patient before adding medicines." });
 
         // The lock also makes count-then-insert safe for one patient: a parallel request waits for the lock, then counts
         // again and sees this insert. (Different patients do not block each other.)
@@ -111,7 +117,7 @@ public static class MedicationEndpoints
 
         // Same lock as Create: one patient's changes run one after another (see Create).
         await using var transaction = await db.Database.BeginTransactionAsync();
-        await LockPatient(db, patientId);
+        await PatientLock.AcquireAsync(db, patientId);
 
         // PatientId is part of the lookup, so a medicine of another patient is "not found" even with a real id.
         var medication = await db.Medications.SingleOrDefaultAsync(m => m.Id == id && m.PatientId == patientId);
@@ -125,9 +131,4 @@ public static class MedicationEndpoints
         await transaction.CommitAsync();
         return Results.NoContent();
     }
-
-    // SELECT ... FOR UPDATE: the next request for the same patient waits here until this transaction ends.
-    // The id is a SQL parameter (interpolated string handed to EF, never concatenated).
-    private static Task<int> LockPatient(CareDbContext db, Guid patientId) =>
-        db.Database.ExecuteSqlAsync($"SELECT 1 FROM patients WHERE id = {patientId} FOR UPDATE");
 }
