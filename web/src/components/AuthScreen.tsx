@@ -9,9 +9,11 @@ export function AuthScreen({ onLoggedIn }: { onLoggedIn: () => void }) {
     <div className="auth">
       <h1>Dawai Sehat</h1>
       {mode === "login" ? <LoginForm onLoggedIn={onLoggedIn} /> : <SignupForm onLoggedIn={onLoggedIn} />}
-      <button className="link" onClick={() => setMode(mode === "login" ? "signup" : "login")}>
-        {mode === "login" ? "Create an account" : "I already have an account"}
-      </button>
+      <p className="auth-switch">
+        <button className="link" onClick={() => setMode(mode === "login" ? "signup" : "login")}>
+          {mode === "login" ? "Create an account" : "I already have an account"}
+        </button>
+      </p>
     </div>
   );
 }

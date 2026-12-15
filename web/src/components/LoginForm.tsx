@@ -35,7 +35,7 @@ export function LoginForm({ onLoggedIn }: { onLoggedIn: () => void }) {
         <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required />
       </label>
       <FormError error={error} />
-      <button type="submit" disabled={busy}>Log in</button>
+      <button type="submit" className="primary" disabled={busy} aria-busy={busy}>Log in</button>
     </form>
   );
 }

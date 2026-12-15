@@ -230,9 +230,9 @@ test("caregiver: signup to missed-dose alert, with fake WhatsApp", async ({ page
     await expect(page.getByText("Archived", { exact: true })).toBeVisible();
 
     await openScreen(page, "Patients");
-    await expect(page.getByRole("button", { name: newName })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: newName, exact: true })).toHaveCount(0);
     await page.getByLabel("Show archived").check();
-    await expect(page.getByRole("button", { name: newName })).toBeVisible();
+    await expect(page.getByRole("button", { name: newName, exact: true })).toBeVisible();
     await page.getByRole("button", { name: `Restore ${newName}` }).click();
     await expect(page.getByRole("button", { name: `Restore ${newName}` })).toHaveCount(0);
   });

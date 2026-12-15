@@ -41,6 +41,7 @@ export function PatientForm({ onCreated }: { onCreated: () => void }) {
       </label>
       <label>
         Patient WhatsApp number
+        <span className="hint">Country code first, digits only, for example 92XXXXXXXXXX.</span>
         <input
           value={whatsappNumber}
           onChange={(e) => setWhatsappNumber(e.target.value)}
@@ -60,7 +61,7 @@ export function PatientForm({ onCreated }: { onCreated: () => void }) {
         <input value={timeZone} onChange={(e) => setTimeZone(e.target.value)} placeholder="Asia/Karachi" />
       </label>
       <FormError error={error} />
-      <button type="submit" disabled={busy}>Add patient</button>
+      <button type="submit" className="primary" disabled={busy} aria-busy={busy}>Add patient</button>
     </form>
   );
 }

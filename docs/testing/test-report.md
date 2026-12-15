@@ -36,7 +36,7 @@ cd web && npm run e2e                             # end-to-end test, needs the s
 |---|---|---|---|---|
 | Reminder (`tests/DawaiSehat.Reminder.Tests`) | 406 | 406 | 0 | `dotnet test`, 15 Dec 2026 |
 | Care (`tests/DawaiSehat.Care.Tests`) | 373 | 373 | 0 | `dotnet test`, 15 Dec 2026 |
-| Dashboard unit tests (`web/`) | 37 | 37 | 0 | `npm test`, 15 Dec 2026 (7 files) |
+| Dashboard unit tests (`web/`) | 41 | 41 | 0 | `npm test`, 15 Dec 2026 (7 files) |
 | End to end (Playwright) | 7 plan rows (E2E-01, 02, 04, 05, 06, 07 in one spec, plus E2E-08 by script) | all passing | 0 | Run of 12 Dec 2026, about 4.7 minutes. Taken from the test plan; **not re-run for this report** |
 
 Notes:
