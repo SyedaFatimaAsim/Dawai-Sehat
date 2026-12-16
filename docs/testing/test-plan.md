@@ -513,6 +513,44 @@ OPS-01 to OPS-06 are Reminder tests, OPS-11 to OPS-16 are the same checks for Ca
 | OPS-05 / OPS-15 | API | Readiness without a connection string | Development, none set, `GET /health/ready` | 503 (not 500) | P2 | Passing | HealthEndpointTests.Ready_NoDatabaseConfigured_Returns503 |
 | OPS-06 / OPS-16 | Integration | Readiness with a real database | Production, migrated PostgreSQL container, `GET /health/ready` | 200, body `Healthy` | P1 | Passing | HealthReadyDatabaseTests.Ready_DatabaseReachable_Returns200 |
 
+### 3.6c Prescription skeleton (Prescription Service)
+
+Skeleton only: database, token check, health, CORS and one list endpoint. Upload, Gemini, catalog data and RAG are not built, so RX-01 to RX-09 stay Planned. PX-01 to PX-08, PX-14 and PX-30 to PX-37 need Docker (image `pgvector/pgvector:pg17`, because plain PostgreSQL has no `vector` extension); the others are fast tests. PX-20 has two inputs (empty and too short key) and PX-37 has three (no `sub`, empty `sub`, `sub` that is not a Guid).
+
+| ID | Level | Scenario | Steps / input | Expected result | Priority | Status | Test name |
+|---|---|---|---|---|---|---|---|
+| PX-01 | Integration | Extensions created | Migrate an empty database | Extensions `vector` and `pg_trgm` exist | P1 | Passing | PrescriptionDatabaseTests.Migrate_EmptyDatabase_CreatesTheVectorAndTrigramExtensions |
+| PX-02 | Integration | Four tables created | Migrate an empty database | Tables `medicine_catalog`, `prescriptions`, `prescription_items`, `extraction_runs` exist | P1 | Passing | PrescriptionDatabaseTests.Migrate_EmptyDatabase_CreatesTheFourTables |
+| PX-03 | Integration | Catalog column and indexes | Migrate an empty database | `embedding` is `vector(768)`; a GIN trigram index on `search_text`; a unique index on `brand_name`, `generic_name`, `strength` and `form` together | P1 | Passing | PrescriptionDatabaseTests.Migrate_EmptyDatabase_CreatesEmbeddingColumnOfSize768AndTrigramIndex |
+| PX-04 | Safety | No prescription content in the run log | Read the columns of `extraction_runs` | Only id, prescription_id, model, token counts, duration, error type and time; no column for prescription text | P1 | Passing | PrescriptionDatabaseTests.Migrate_EmptyDatabase_ExtractionRunsHasNoColumnForPrescriptionContent |
+| PX-05 | Integration | Cascade delete | Delete a prescription that has an item and an extraction run | Both are deleted with it | P2 | Passing | PrescriptionDatabaseTests.DeletingAPrescription_AlsoDeletesItsItemsAndExtractionRuns |
+| PX-06 | Integration | Image size limit | Insert images of 5 MB + 1 byte and of 0 bytes (with a matching `size_bytes`); and exactly 5 MB | The first two are refused with constraint `ck_prescriptions_size_bytes`; exactly 5 MB is accepted | P2 | Passing | PrescriptionDatabaseTests.Insert_ImageOver5MbOrEmpty_IsRefusedByTheSizeCheck |
+| PX-07 | Integration | `size_bytes` must match the image | Insert an image of 1 byte with `size_bytes` 2 | Refused with constraint `ck_prescriptions_size_matches_image` | P2 | Passing | PrescriptionDatabaseTests.Insert_SizeBytesThatDoesNotMatchTheImage_IsRefused |
+| PX-08 | Integration | Allowed status values and confidence range | Insert a prescription with status `Uploaded`; items with status `Draft`, confidence 1.5 and -0.1; an item with `Added` and 0.9 | The first four are refused (constraints `ck_prescriptions_status`, `ck_prescription_items_status`, `ck_prescription_items_confidence`); the last is accepted | P2 | Passing | PrescriptionDatabaseTests.Insert_UnknownStatusOrConfidenceOutOfRange_IsRefused |
+| PX-10 | API | Liveness in Production | Production, database unreachable, `GET /health/live` | 200, no dependency checked | P1 | Passing | HealthEndpointTests.Live_InProduction_Returns200WithoutNeedingTheDatabase |
+| PX-11 | API | Readiness with database down | Production, unreachable database, `GET /health/ready` | 503, body without details | P1 | Passing | HealthEndpointTests.Ready_DatabaseDown_Returns503AndExposesNoDetails |
+| PX-12 | API | Dev-only endpoints hidden | Production, `GET /health` and `/alive` | 404 | P2 | Passing | HealthEndpointTests.DevelopmentOnlyEndpoints_InProduction_AreNotFound |
+| PX-13 | API | Readiness without a connection string | None set, `GET /health/ready` | 503 (not 500) | P2 | Passing | HealthEndpointTests.Ready_NoDatabaseConfigured_Returns503 |
+| PX-14 | Integration | Readiness with a real database | Production, migrated PostgreSQL container, `GET /health/ready` | 200 | P1 | Passing | HealthReadyDatabaseTests.Ready_DatabaseReachable_Returns200 |
+| PX-20 | Unit | Signing key missing or short | Start with an empty key and with `too-short` | Start fails with a message naming `Jwt:SigningKey` and 32 | P1 | Passing | JwtSettingsTests.Start_WithMissingOrShortSigningKey_FailsWithAClearMessage |
+| PX-21 | Unit | Issuer missing | Start without `Jwt:Issuer` | Start fails with a clear message | P1 | Passing | JwtSettingsTests.Start_WithoutIssuer_FailsWithAClearMessage |
+| PX-22 | Unit | Good settings | Key of 32 or more characters, issuer and audience set | Validation returns no error | P2 | Passing | JwtSettingsTests.Validate_GoodSettings_ReturnsNull |
+| PX-23 | Unit | Issuer and audience required in Production | Production, key set, `Jwt:Issuer` and `Jwt:Audience` not set (they live only in `appsettings.Development.json`) | Start fails with a message naming `Jwt:Issuer` and `Jwt:Audience` | P1 | Passing | JwtSettingsTests.Start_InProductionWithoutIssuerAndAudience_FailsWithAClearMessage |
+| PX-24 | Unit | Production start with all Jwt settings | Production, key, issuer and audience set from configuration | Service starts, `/health/live` returns 200 | P2 | Passing | JwtSettingsTests.Start_InProductionWithAllJwtSettings_Works |
+| PX-30 | Safety | List without a token | `GET /prescriptions` without Authorization | 401 | P1 | Passing | PrescriptionListTests.Get_WithoutToken_Returns401 |
+| PX-31 | API | List with a Care token | Valid token signed like Care's | 200 and an empty list | P1 | Passing | PrescriptionListTests.Get_WithValidToken_Returns200AndAnEmptyList |
+| PX-32 | Safety | Token signed with another key | Token signed with a different key | 401 | P1 | Passing | PrescriptionListTests.Get_TokenSignedWithAnotherKey_Returns401 |
+| PX-33 | Safety | Wrong issuer or audience | Token for another issuer, and one for another audience | 401 in both cases | P1 | Passing | PrescriptionListTests.Get_TokenForAnotherAudienceOrIssuer_Returns401 |
+| PX-34 | Safety | Own prescriptions only | Two caregivers each have a prescription; one asks with `?caregiverId=` of the other | Exactly one prescription is returned and it is the caller's row (its id is checked); the query value is ignored | P1 | Passing | PrescriptionListTests.Get_ReturnsOnlyThePrescriptionsOfTheCaregiverInTheSubClaim |
+| PX-35 | Safety | Expired token | Valid signature, issuer and audience, expired 10 minutes ago | 401 | P1 | Passing | PrescriptionListTests.Get_ExpiredToken_Returns401 |
+| PX-36 | Safety | Wrong signing algorithm | Right key, issuer and audience, signed with HS512 | 401 (only HS256 is accepted) | P1 | Passing | PrescriptionListTests.Get_TokenWithAnotherAlgorithm_Returns401 |
+| PX-37 | Safety | Token without a usable `sub` | Valid token with no `sub`, with an empty `sub`, with a `sub` that is not a Guid | 401 in all three cases | P1 | Passing | PrescriptionListTests.Get_TokenWithoutAUsableSub_Returns401 |
+| PX-40 | API | CORS allowed origin | Preflight from the configured dashboard origin | CORS headers present, headers Authorization and Content-Type allowed, no credentials | P2 | Passing | CorsTests.Preflight_FromAllowedOrigin_GetsTheCorsHeaders |
+| PX-41 | API | CORS other origin | Preflight from another origin | No CORS headers | P2 | Passing | CorsTests.Preflight_FromOtherOrigin_GetsNoCorsHeaders |
+| PX-42 | API | CORS off by default | `Cors:AllowedOrigins` empty | No CORS headers | P2 | Passing | CorsTests.EmptyConfig_AddsNoCorsHeaders |
+| PX-43 | API | CORS methods and headers limited | Preflight with method PATCH and with header `x-secret` | PUT is allowed; PATCH and `x-secret` are not in the answer lists | P2 | Passing | CorsTests.Preflight_AllowsPutButNotOtherMethodsOrHeaders |
+| PX-44 | Unit | CORS wildcard refused | `Cors:AllowedOrigins` = `*` | Start fails with a message naming `Cors:AllowedOrigins` | P2 | Passing | CorsTests.Start_WithWildcardOrigin_IsRefusedWithAClearMessage |
+
 ### 3.7 Safety
 
 | ID | Level | Scenario | Steps / input | Expected result | Priority | Status | Test name |

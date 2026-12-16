@@ -1,19 +1,21 @@
 # Dawai Sehat: Test report
 
-Date of the runs: 12 Dec 2026. Built from `docs/testing/test-plan.md`, which lists every test case (ID, scenario, expected result, status, test name).
+Date of the runs: 12 Dec 2026 (end to end); the .NET counts in section 4 are from 15 and 16 Dec 2026. Built from `docs/testing/test-plan.md`, which lists every test case (ID, scenario, expected result, status, test name).
 
 ## 1. Scope
 
 Tested: the Reminder service (WhatsApp send, webhook, reply parsing, scheduler, follow-up, Missed, outbox), the Care service (login, patients, medicines, outbox, alerts, today view), the Kafka consumers on both sides, health endpoints, the React dashboard, and one end-to-end click-through of the whole reminder loop.
 
-Not built, so not tested: Prescription service (photo, Gemini, RAG), Gateway, Redis lock, voice notes. Their rows in the plan (RX-*, DS-09, WH-09, SF-02 to SF-06 and others) have the status Planned.
+The Prescription service is only a skeleton (database with the `vector` extension, token check, health, CORS, an empty list endpoint) and only that is tested (PX-01 to PX-44).
+
+Not built, so not tested: Prescription upload, Gemini and RAG, Gateway, Redis lock, voice notes. Their rows in the plan (RX-*, DS-09, WH-09, SF-02 to SF-06 and others) have the status Planned.
 
 ## 2. Environment
 
 | Item | Value |
 |---|---|
 | Runtime | .NET 10, xUnit and FluentAssertions |
-| Database | PostgreSQL in Docker, started per test class with Testcontainers (Docker Desktop must run) |
+| Database | PostgreSQL in Docker, started per test class with Testcontainers (Docker Desktop must run). The Prescription tests use the image `pgvector/pgvector:pg17`, because plain PostgreSQL has no `vector` extension |
 | Kafka | Not started by the .NET tests. Producers and consumers are tested with fake producers and consumers; the real broker is used only in the end-to-end run under Aspire |
 | WhatsApp | `FakeWhatsappSender` and fake HTTP handlers. No call to Meta, no real phone number (placeholders like `920000000001`) |
 | Time | A fixed clock (`TimeProvider`) in tests that depend on the time |
@@ -36,6 +38,7 @@ cd web && npm run e2e                             # end-to-end test, needs the s
 |---|---|---|---|---|
 | Reminder (`tests/DawaiSehat.Reminder.Tests`) | 406 | 406 | 0 | `dotnet test`, 15 Dec 2026 |
 | Care (`tests/DawaiSehat.Care.Tests`) | 373 | 373 | 0 | `dotnet test`, 15 Dec 2026 |
+| Prescription (`tests/DawaiSehat.Prescription.Tests`) | 34 (15 fast, 19 Integration) | 34 | 0 | `dotnet test`, 16 Dec 2026 |
 | Dashboard unit tests (`web/`) | 41 | 41 | 0 | `npm test`, 15 Dec 2026 (7 files) |
 | End to end (Playwright) | 7 plan rows (E2E-01, 02, 04, 05, 06, 07 in one spec, plus E2E-08 by script) | all passing | 0 | Run of 12 Dec 2026, about 4.7 minutes. Taken from the test plan; **not re-run for this report** |
 
@@ -43,7 +46,7 @@ Notes:
 
 - Counts are test methods as the runner counts them (a test with several inputs counts once per input).
 - E2E-08 is a manual run of `web/e2e/send-reply.mjs`, not an automated test.
-- Rows still **Planned** in the plan: E2E-03 (prescription), SF-01 to SF-06 (E2E and prompt-injection versions), RX-01 to RX-09, DS-01 to DS-05, DS-09, WH-09, WH-10, RP-09, CA-10, EV-01 to EV-06. Several of these are covered by other rows (for example DS-04 by RM-49, and SF-05 partly by RM-39); the plan has not been cleaned up.
+- Rows still **Planned** in the plan: E2E-03 (prescription), SF-01 to SF-06 (E2E and prompt-injection versions), RX-01 to RX-09 (Prescription features; the skeleton rows PX-* are passing), DS-01 to DS-05, DS-09, WH-09, WH-10, RP-09, CA-10, EV-01 to EV-06. Several of these are covered by other rows (for example DS-04 by RM-49, and SF-05 partly by RM-39); the plan has not been cleaned up.
 
 ## 5. Safety rules and the tests that cover them
 

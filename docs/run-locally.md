@@ -17,12 +17,14 @@ git clone <repository url>
 cd "Dawai Sehat"
 dotnet tool restore
 dotnet user-secrets set "Jwt:SigningKey" "<random text, at least 32 characters>" --project src/DawaiSehat.Care
+dotnet user-secrets set "Jwt:SigningKey" "<same value as Care>" --project src/DawaiSehat.Prescription
 cd web
 npm ci
 ```
 
 - `dotnet tool restore` installs the pinned `dotnet-ef` tool.
 - The JWT key signs the login tokens. Make up a long random text. Never write it in a file that goes to git.
+- The Prescription service only checks tokens that Care signed, so it needs the **same** key. With another value every call gets 401.
 - The Meta secrets (`WhatsApp:Token`, `WhatsApp:PhoneNumberId`, `WhatsApp:VerifyToken`, `WhatsApp:AppSecret`) are **optional**. You only need them to talk to the real WhatsApp (`WhatsApp:UseFake=false`). Set them the same way with `dotnet user-secrets set ... --project src/DawaiSehat.Reminder`. Never commit them.
 
 ## 3. Start everything
@@ -42,7 +44,7 @@ npm run dev
 
 Then open http://localhost:5173 and sign up.
 
-The first start downloads Docker images and takes a few minutes. Wait until the Aspire dashboard shows all resources as `Running`.
+The first start downloads Docker images and takes a few minutes. PostgreSQL now runs from the image `pgvector/pgvector:pg17` (PostgreSQL 17 plus the `vector` extension that Prescription needs), so the first start after this change pulls that image. Your existing data volume stays and keeps working (same major version, same data folder). Wait until the Aspire dashboard shows all resources as `Running`.
 
 ### Where are the services?
 
@@ -55,6 +57,7 @@ Usual addresses with the `http` launch profile:
 | Aspire dashboard | http://localhost:15144 |
 | Care (the dashboard talks to it) | http://localhost:5070 |
 | Reminder (the webhook is here) | http://localhost:5069 |
+| Prescription (skeleton: `GET /prescriptions` needs a Care token) | http://localhost:5071 |
 | React dashboard | http://localhost:5173 |
 
 Check a service: open `http://localhost:5070/health/ready`. `Healthy` means it works and its database answers.

@@ -59,6 +59,7 @@ flowchart LR
 - The services never read each other's database. They talk through Kafka events. Each service writes its events to an **outbox** table in the same database transaction as the change, and a background job publishes them.
 - Topics: `care.patients` (`PatientRegistered`) and `care.medications` (`MedicationScheduleChanged`) from Care to Reminder. `doses` (`DoseTaken`, `DoseMissed`, `PatientUnwell`) from Reminder to Care.
 - The dashboard talks to Care only.
+- **Prescription** exists only as a skeleton (not in the diagram, nothing user-visible yet): own database `prescription_db` with the `vector` and `pg_trgm` extensions, checking of Care's login token, health endpoints and an empty `GET /prescriptions`. Upload, Gemini, catalog data and RAG are not built. It does not use Kafka yet.
 
 Full design and the reasons: [docs/architecture.md](docs/architecture.md) and [ADR 001](docs/decisions/001-microservices.md).
 
@@ -93,12 +94,14 @@ Full design and the reasons: [docs/architecture.md](docs/architecture.md) and [A
 src/
   DawaiSehat.Care/            caregivers, patients, medicines, alerts, today view
   DawaiSehat.Reminder/        scheduler, webhook, reply parsing, follow-up, outbox
+  DawaiSehat.Prescription/    skeleton: database, token check, health (no features yet)
   DawaiSehat.Contracts/       event records and topic names only
   DawaiSehat.ServiceDefaults/ shared setup (health, telemetry)
   DawaiSehat.AppHost/         .NET Aspire: local run of everything
 tests/
   DawaiSehat.Care.Tests/
   DawaiSehat.Reminder.Tests/
+  DawaiSehat.Prescription.Tests/
 web/                          React dashboard, Vitest tests, Playwright e2e
 docs/                         architecture, guides, test plan and report
 ```
@@ -114,6 +117,7 @@ Short version (the full steps, timers for a demo and troubleshooting are in [doc
 ```
 dotnet tool restore
 dotnet user-secrets set "Jwt:SigningKey" "<random text, at least 32 characters>" --project src/DawaiSehat.Care
+dotnet user-secrets set "Jwt:SigningKey" "<same value as Care>" --project src/DawaiSehat.Prescription
 dotnet run --project src/DawaiSehat.AppHost --launch-profile http
 ```
 
@@ -124,7 +128,7 @@ In a second terminal: `cd web`, `npm ci`, `npm run dev`, then open http://localh
 - `dotnet test` runs all .NET tests. The integration tests start PostgreSQL in Docker, so Docker must be running. `dotnet test --filter "Category!=Integration"` runs only the fast ones.
 - `npm test` in `web/` runs the dashboard tests.
 - Results, how to run the end-to-end test, safety coverage and known gaps: [docs/testing/test-report.md](docs/testing/test-report.md).
-- Last verified counts (15 Dec 2026): Reminder 406, Care 373, dashboard 37. All passing.
+- Last verified counts (15 Dec 2026): Reminder 406, Care 373, Prescription 34 (16 Dec), dashboard 41. All passing.
 
 ## Demo video
 
@@ -144,7 +148,7 @@ A recorded click-through (about 8 to 10 minutes, no sound) is made by `npm run e
 
 Not built yet:
 
-- **Prescription service** (photo, Gemini, RAG over a medicine catalog). Medicines are added by hand.
+- **Prescription features** (photo upload, Gemini, RAG over a medicine catalog, a dashboard screen). Only the service skeleton exists (see [ADR 002](docs/decisions/002-prescription-service.md)); medicines are still added by hand.
 - **Gateway (YARP).** The dashboard calls Care directly.
 - **Redis lock.** Run exactly one Reminder instance and one Care instance for now.
 - **Voice notes.** A voice message is stored and ignored.
@@ -173,3 +177,4 @@ Known accepted gaps in the follow-up logic (all listed in the hand-off notes): a
 | [docs/testing/test-plan.md](docs/testing/test-plan.md) | Every test case with ID, status and test name |
 | [docs/testing/test-report.md](docs/testing/test-report.md) | Results, safety coverage, flaky tests, gaps |
 | [docs/decisions/001-microservices.md](docs/decisions/001-microservices.md) | Why three services |
+| [docs/decisions/002-prescription-service.md](docs/decisions/002-prescription-service.md) | Prescription service: pgvector and pg_trgm, choices for the build |
