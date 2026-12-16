@@ -4,7 +4,7 @@ What Fatima needs to deploy each service. Claude keeps this file current and nev
 Secret and variable **names only, never values**. In .NET, `WhatsApp:Token` is set as the environment
 variable `WhatsApp__Token` (double underscore). Locally use `dotnet user-secrets`.
 
-Status: Reminder and Care services, each with a production Dockerfile and health probes. Nothing is deployed by Claude.
+Status: Reminder and Care services, each with a production Dockerfile and health probes; the Prescription service skeleton (own database, token check, health) has them too. Nothing is deployed by Claude.
 
 ## Reminder Service (`src/DawaiSehat.Reminder`)
 
@@ -109,6 +109,31 @@ Before `UseFake=false` works, all four templates (welcome, dose reminder, missed
 - **Known follow-up: rate limiting** on `/auth/login` and `/auth/signup` (per IP) is not done yet. Lockout protects single accounts only. Login also does a dummy password check for unknown emails, which narrows but does not remove timing differences.
 - Reminder will later validate these tokens, so it will need the same `Jwt__SigningKey`, `Jwt__Issuer` and `Jwt__Audience`. Not needed yet.
 
+## Prescription Service (`src/DawaiSehat.Prescription`), skeleton only
+
+Nothing user-visible yet: the service starts, checks Care's login token, has its own database and answers `GET /prescriptions` (an empty list). Photo upload, Gemini and the medicine catalog data come in later pull requests, and so does their settings (for example `Gemini__ApiKey`; not needed now).
+
+| Item | Value |
+|---|---|
+| Dockerfile | `src/DawaiSehat.Prescription/Dockerfile`. Build from the repo root: `docker build -f src/DawaiSehat.Prescription/Dockerfile -t dawai-prescription .` Same base image, user, port 8080 and probes as the other two (see "Docker images" below) |
+| Health endpoint | `/health/live` and `/health/ready` (checks the `prescription_db` connection), always on. `/health` and `/alive` remain Development only |
+| Database | PostgreSQL database `prescription_db` (same server as the other two, own database). Tables `medicine_catalog`, `prescriptions`, `prescription_items`, `extraction_runs` (migration `InitialCreate`). The catalog is empty for now. **`prescriptions` will hold prescription photos (bytes, up to 5 MB each) and medicine names**: treat the database like Care's, and plan its backups and size |
+| Extensions | The migration creates the extensions `vector` (pgvector) and `pg_trgm` (`CREATE EXTENSION IF NOT EXISTS`), so the database user that runs `--migrate` needs the right to create them. **Check before the first deploy (these RDS details were NOT verified by Claude; see the AWS documentation for RDS for PostgreSQL):** that your engine version offers both extensions, whether your parameter group restricts extensions, and which role may run `CREATE EXTENSION`. If the migration fails on this, an admin user can run `CREATE EXTENSION vector;` and `CREATE EXTENSION pg_trgm;` once by hand, then `--migrate` can be run again |
+| Kafka, Redis | Not used yet. Prescription neither sends nor reads events in this version |
+| Endpoints | `GET /prescriptions` (Bearer token; returns only the prescriptions of the caregiver in the token's `sub` claim) and the health endpoints |
+| Local PostgreSQL image | The AppHost now starts PostgreSQL from `pgvector/pgvector:pg17` instead of `postgres:17` (same major version, same data folder, so the existing local data volume keeps working; the first start pulls the new image). The Testcontainers tests use the same image. In the cloud use RDS, not this image |
+
+| Name | Secret? | What it is |
+|---|---|---|
+| `ConnectionStrings__prescription-db` | **yes** (contains a password) | Npgsql connection string to `prescription_db`. Aspire sets it for local runs. Never enable `Include Error Detail` |
+| `Jwt__SigningKey` | **yes** | **The SAME value as Care's.** Prescription only checks tokens that Care signed; with another value every call gets 401. At least 32 characters; the service refuses to start otherwise |
+| `Jwt__Issuer` | no | The same value as Care's. Required outside Development |
+| `Jwt__Audience` | no | The same value as Care's. Required outside Development |
+| `Cors__AllowedOrigins__0` (and `__1`, ...) | no | Dashboard addresses allowed to call Prescription from a browser (same rules as Care: no trailing slash, `*` refused, empty = no CORS). Methods GET, POST, PUT, DELETE; headers Authorization and Content-Type; no cookies |
+
+- **Migrations are a separate step**, like the other services: run the image once with `--migrate` (see "Run migrations from the image"). It also needs the three Jwt settings, because they are validated at start.
+- If the service starts before `--migrate` has run, `/prescriptions` returns 500 ("relation does not exist").
+
 ## Dashboard (`web/`)
 
 A static React app (Vite). It has no server of its own: after the build you serve the files in `web/dist/` from any static host (not deployed by Claude).
@@ -127,13 +152,14 @@ A static React app (Vite). It has no server of its own: after the build you serv
 - The login token is kept in memory and `sessionStorage` only (gone when the tab closes).
 - No Docker image, no Kafka and no Redis for the dashboard.
 
-## Docker images (both services)
+## Docker images (all three services)
 
 Build from the **repository root** (the services reference `DawaiSehat.Contracts` and `DawaiSehat.ServiceDefaults`):
 
 ```
 docker build -f src/DawaiSehat.Care/Dockerfile -t dawai-care .
 docker build -f src/DawaiSehat.Reminder/Dockerfile -t dawai-reminder .
+docker build -f src/DawaiSehat.Prescription/Dockerfile -t dawai-prescription .
 ```
 
 | Item | Value |
@@ -160,6 +186,13 @@ docker run --rm \
   -e "Jwt__SigningKey=<secret, at least 32 characters>" \
   -e "Jwt__Issuer=<issuer>" -e "Jwt__Audience=<audience>" \
   dawai-care --migrate
+
+# Prescription: same three Jwt settings as Care (the SAME values), because they are validated at start
+docker run --rm \
+  -e "ConnectionStrings__prescription-db=<connection string>" \
+  -e "Jwt__SigningKey=<same secret as Care>" \
+  -e "Jwt__Issuer=<issuer>" -e "Jwt__Audience=<audience>" \
+  dawai-prescription --migrate
 ```
 
 Without the Jwt settings Care's `--migrate` stops with "Jwt:SigningKey must be set". The container must reach the database (same network or security group). In ECS this is a one-off task run with the same task definition and the command override `--migrate`.

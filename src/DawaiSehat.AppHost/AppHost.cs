@@ -1,14 +1,19 @@
 var builder = DistributedApplication.CreateBuilder(args);
 
 // One PostgreSQL server for the whole system, one database per service (architecture.md section 7).
-// reminder_db and care_db exist so far; prescription_db is added by the task that needs it.
+// reminder_db, care_db and prescription_db exist so far.
+// The image is pgvector/pgvector (the official postgres image plus the pgvector extension, which Prescription needs).
+// Tag pg17 = PostgreSQL 17, the same major version as before and as docs/deployment-handoff.md, with the same data folder
+// (/var/lib/postgresql/data), so an existing data volume keeps working. The first start pulls the new image.
 var postgres = builder.AddPostgres("postgres")
-    .WithImageTag("17")  // same major version as docs/deployment-handoff.md
+    .WithImage("pgvector/pgvector")
+    .WithImageTag("pg17")
     .WithDataVolume();   // keeps the data when the container restarts
 
 // Aspire resource names allow only hyphens, so the resource is "reminder-db"; the real database is "reminder_db".
 var reminderDb = postgres.AddDatabase("reminder-db", "reminder_db");
 var careDb = postgres.AddDatabase("care-db", "care_db");
+var prescriptionDb = postgres.AddDatabase("prescription-db", "prescription_db");
 
 // One Kafka broker for the events between services (architecture.md section 4.2). Services get its address as
 // ConnectionStrings:kafka (the bootstrap servers). Topics are created on first use locally; names: docs/deployment-handoff.md.
@@ -32,5 +37,12 @@ builder.AddDotnetProject("care", "../DawaiSehat.Care/DawaiSehat.Care.csproj")
     .WithReference(kafka)
     .WaitFor(careDb)
     .WaitFor(kafka);
+
+// Prescription's address: http://localhost:5071 (launchSettings.json, same note as for Care above).
+// It needs the same Jwt:SigningKey as Care (user-secrets in src/DawaiSehat.Prescription), because it only checks Care's tokens.
+// No Kafka yet: the skeleton does not send or read events.
+builder.AddDotnetProject("prescription", "../DawaiSehat.Prescription/DawaiSehat.Prescription.csproj")
+    .WithReference(prescriptionDb)
+    .WaitFor(prescriptionDb);
 
 builder.Build().Run();

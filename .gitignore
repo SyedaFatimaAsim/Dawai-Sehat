@@ -372,3 +372,6 @@ web/.env.*
 web/playwright-report/
 web/test-results/
 web/e2e-output/
+
+# Claude Code worktrees
+.claude/worktrees/
