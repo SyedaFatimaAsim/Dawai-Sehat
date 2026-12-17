@@ -64,6 +64,18 @@ Check a service: open `http://localhost:5070/health/ready`. `Healthy` means it w
 
 Stop with `Ctrl+C` in each terminal. The Docker containers stay; the next start is faster. Your data stays in the Docker volume.
 
+### Load the medicine catalog (Prescription)
+
+The Prescription database has the table `medicine_catalog` but it is empty until you seed it. With the stack running once (the AppHost has created `prescription_db` and applied the migration), run in another terminal:
+
+```
+dotnet run --project src/DawaiSehat.Prescription -- --seed-catalog
+```
+
+It reads `src/DawaiSehat.Prescription/Data/Catalog/medicines.csv`, saves the rows and exits. It is safe to run again (no duplicates). Run only one seeder at a time. Rows are embedded again when the embedding model changes (for example fake first, Gemini later), so switching is just: set the key and run the seed again. Do not combine it with `--migrate`; the fake generator is refused in Production. The connection string must be set (`dotnet user-secrets set "ConnectionStrings:prescription-db" "<connection string>" --project src/DawaiSehat.Prescription`), and the three Jwt secrets from step 2, because the service validates them at start.
+
+Embeddings need a Gemini key: `dotnet user-secrets set "Gemini:ApiKey" "<your key>" --project src/DawaiSehat.Prescription`. **Without a key the seed still works and logs "embeddings skipped (no Gemini key)"**; the embedding column stays empty and you can run the seed again later. To try the whole path without a key, run with the fake generator, switched on with an **environment variable** (PowerShell: `$env:Embeddings__UseFake = "true"`, then the same `dotnet run ... -- --seed-catalog`; spelling-based vectors, for development only). Tested by hand on 17 Dec 2026: 194 rows, 194 embeddings. Do not pass it as a command-line option (`--Embeddings:UseFake=true`): in this setup command-line options were not read by the service, so no generator was registered and the embeddings were skipped. The catalog is a draft, not medically reviewed (see `Data/Catalog/README.md`).
+
 ## 4. Fake WhatsApp
 
 With `WhatsApp__UseFake=true` (the default in this setup) no message leaves your computer. The "sent" messages are only written in the log of the service. You can see them in the Aspire dashboard, page **Console logs**, of `reminder` and `care`. The log shows counts and ids, never phone numbers or text.
@@ -184,3 +196,6 @@ That message is free text. Meta delivers free text only if the patient wrote to 
 
 **A dose never gets a reminder.**
 Reminders are sent only within 10 minutes after the dose time (no late catch-up). If you added the medicine after the time, use a time a few minutes ahead.
+
+**Prescription: `relation "medicine_catalog" already exists` when the service or `--migrate` starts.**
+Your local `prescription_db` was created from an older version of the first migration (it was replaced before release). The database only had empty tables at that time, so drop and recreate it: in the Postgres container run `drop database prescription_db;` and `create database prescription_db;`, then start the AppHost again (it applies the migrations). Only do this when the database holds nothing you need.

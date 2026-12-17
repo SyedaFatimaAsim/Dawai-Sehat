@@ -8,7 +8,7 @@ public static class DatabaseStartup
         if (!hasConnectionString && (migrateOnly || !isDevelopment))
         {
             throw new InvalidOperationException(
-                "ConnectionStrings:prescription-db must be set (always for --migrate, and outside Development).");
+                "ConnectionStrings:prescription-db must be set (always for --migrate and --seed-catalog, and outside Development).");
         }
     }
 }

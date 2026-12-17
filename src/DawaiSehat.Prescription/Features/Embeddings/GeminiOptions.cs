@@ -1,0 +1,9 @@
+namespace DawaiSehat.Prescription.Features.Embeddings;
+
+/// <summary>Settings section "Gemini". ApiKey is a secret (user-secrets locally, environment variable Gemini__ApiKey in production).</summary>
+public sealed class GeminiOptions
+{
+    public string ApiKey { get; set; } = "";
+    public string EmbeddingModel { get; set; } = "gemini-embedding-001";
+    public string BaseUrl { get; set; } = "https://generativelanguage.googleapis.com/";
+}

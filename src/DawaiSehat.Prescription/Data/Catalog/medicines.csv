@@ -1,0 +1,195 @@
+brand_name,generic_name,strength,form
+Glucophage,Metformin,500 mg,Tablet
+Glucophage,Metformin,850 mg,Tablet
+Glucophage XR,Metformin,500 mg,Extended-release tablet
+Metformin,Metformin,500 mg,Tablet
+Metformin,Metformin,850 mg,Tablet
+Metformin,Metformin,1000 mg,Tablet
+Daonil,Glibenclamide,5 mg,Tablet
+Glibenclamide,Glibenclamide,5 mg,Tablet
+Diamicron,Gliclazide,80 mg,Tablet
+Diamicron MR,Gliclazide,30 mg,Modified-release tablet
+Diamicron MR,Gliclazide,60 mg,Modified-release tablet
+Gliclazide,Gliclazide,80 mg,Tablet
+Amaryl,Glimepiride,1 mg,Tablet
+Amaryl,Glimepiride,2 mg,Tablet
+Amaryl,Glimepiride,3 mg,Tablet
+Amaryl,Glimepiride,4 mg,Tablet
+Glimepiride,Glimepiride,2 mg,Tablet
+Januvia,Sitagliptin,50 mg,Tablet
+Januvia,Sitagliptin,100 mg,Tablet
+Galvus,Vildagliptin,50 mg,Tablet
+Janumet,Sitagliptin/Metformin,50 mg/500 mg,Tablet
+Galvus Met,Vildagliptin/Metformin,50 mg/500 mg,Tablet
+Glucobay,Acarbose,50 mg,Tablet
+Lantus,Insulin glargine,100 IU/ml,Injection
+Novorapid,Insulin aspart,100 IU/ml,Injection
+Mixtard 30,Insulin human (isophane 70/30 mixture),100 IU/ml,Injection
+Humulin R,Insulin human,100 IU/ml,Injection
+Humulin N,Insulin isophane,100 IU/ml,Injection
+Norvasc,Amlodipine,5 mg,Tablet
+Norvasc,Amlodipine,10 mg,Tablet
+Amlodipine,Amlodipine,5 mg,Tablet
+Amlodipine,Amlodipine,10 mg,Tablet
+Concor,Bisoprolol,2.5 mg,Tablet
+Concor,Bisoprolol,5 mg,Tablet
+Concor,Bisoprolol,10 mg,Tablet
+Bisoprolol,Bisoprolol,5 mg,Tablet
+Tenormin,Atenolol,50 mg,Tablet
+Tenormin,Atenolol,100 mg,Tablet
+Atenolol,Atenolol,50 mg,Tablet
+Betaloc,Metoprolol,50 mg,Tablet
+Betaloc,Metoprolol,100 mg,Tablet
+Inderal,Propranolol,10 mg,Tablet
+Inderal,Propranolol,40 mg,Tablet
+Propranolol,Propranolol,10 mg,Tablet
+Cozaar,Losartan,50 mg,Tablet
+Cozaar,Losartan,100 mg,Tablet
+Losartan,Losartan,50 mg,Tablet
+Diovan,Valsartan,80 mg,Tablet
+Diovan,Valsartan,160 mg,Tablet
+Micardis,Telmisartan,40 mg,Tablet
+Micardis,Telmisartan,80 mg,Tablet
+Zestril,Lisinopril,5 mg,Tablet
+Zestril,Lisinopril,10 mg,Tablet
+Zestril,Lisinopril,20 mg,Tablet
+Lisinopril,Lisinopril,10 mg,Tablet
+Tritace,Ramipril,2.5 mg,Tablet
+Tritace,Ramipril,5 mg,Tablet
+Tritace,Ramipril,10 mg,Tablet
+Coversyl,Perindopril,5 mg,Tablet
+Coversyl,Perindopril,10 mg,Tablet
+Capoten,Captopril,25 mg,Tablet
+Lasix,Furosemide,40 mg,Tablet
+Furosemide,Furosemide,40 mg,Tablet
+Aldactone,Spironolactone,25 mg,Tablet
+Aldactone,Spironolactone,100 mg,Tablet
+Spironolactone,Spironolactone,25 mg,Tablet
+Lanoxin,Digoxin,0.25 mg,Tablet
+Isordil,Isosorbide dinitrate,10 mg,Tablet
+Angised,Glyceryl trinitrate,0.5 mg,Sublingual tablet
+Lipitor,Atorvastatin,10 mg,Tablet
+Lipitor,Atorvastatin,20 mg,Tablet
+Lipitor,Atorvastatin,40 mg,Tablet
+Atorvastatin,Atorvastatin,10 mg,Tablet
+Atorvastatin,Atorvastatin,20 mg,Tablet
+Atorvastatin,Atorvastatin,40 mg,Tablet
+Crestor,Rosuvastatin,10 mg,Tablet
+Crestor,Rosuvastatin,20 mg,Tablet
+Rosuvastatin,Rosuvastatin,10 mg,Tablet
+Zocor,Simvastatin,20 mg,Tablet
+Zocor,Simvastatin,40 mg,Tablet
+Zetia,Ezetimibe,10 mg,Tablet
+Plavix,Clopidogrel,75 mg,Tablet
+Clopidogrel,Clopidogrel,75 mg,Tablet
+Loprin,Aspirin,75 mg,Tablet
+Cardiprin,Aspirin,100 mg,Tablet
+Disprin,Aspirin,300 mg,Dispersible tablet
+Aspirin,Aspirin,75 mg,Tablet
+Marevan,Warfarin,5 mg,Tablet
+Warfarin,Warfarin,5 mg,Tablet
+Xarelto,Rivaroxaban,10 mg,Tablet
+Xarelto,Rivaroxaban,15 mg,Tablet
+Xarelto,Rivaroxaban,20 mg,Tablet
+Risek,Omeprazole,20 mg,Capsule
+Risek,Omeprazole,40 mg,Capsule
+Omeprazole,Omeprazole,20 mg,Capsule
+Omeprazole,Omeprazole,40 mg,Capsule
+Nexium,Esomeprazole,20 mg,Tablet
+Nexium,Esomeprazole,40 mg,Tablet
+Esomeprazole,Esomeprazole,40 mg,Tablet
+Controloc,Pantoprazole,40 mg,Tablet
+Pantoprazole,Pantoprazole,40 mg,Tablet
+Motilium,Domperidone,10 mg,Tablet
+Domperidone,Domperidone,10 mg,Tablet
+Buscopan,Hyoscine butylbromide,10 mg,Tablet
+Imodium,Loperamide,2 mg,Capsule
+Duphalac,Lactulose,3.35 g/5 ml,Syrup
+Lactulose,Lactulose,3.35 g/5 ml,Syrup
+Stemetil,Prochlorperazine,5 mg,Tablet
+Panadol,Paracetamol,500 mg,Tablet
+Panadol Extra,Paracetamol/Caffeine,500 mg/65 mg,Tablet
+Calpol,Paracetamol,120 mg/5 ml,Syrup
+Calpol,Paracetamol,250 mg/5 ml,Syrup
+Paracetamol,Paracetamol,500 mg,Tablet
+Paracetamol,Paracetamol,120 mg/5 ml,Syrup
+Brufen,Ibuprofen,200 mg,Tablet
+Brufen,Ibuprofen,400 mg,Tablet
+Ibuprofen,Ibuprofen,400 mg,Tablet
+Arinac,Ibuprofen/Pseudoephedrine,200 mg/30 mg,Tablet
+Ponstan,Mefenamic acid,250 mg,Capsule
+Ponstan Forte,Mefenamic acid,500 mg,Tablet
+Voltaren,Diclofenac,50 mg,Tablet
+Voltaren SR,Diclofenac,75 mg,Sustained-release tablet
+Voltaren Emulgel,Diclofenac,1 %,Gel
+Diclofenac,Diclofenac,50 mg,Tablet
+Diclofenac,Diclofenac,75 mg/3 ml,Injection
+Arcoxia,Etoricoxib,60 mg,Tablet
+Arcoxia,Etoricoxib,90 mg,Tablet
+Celebrex,Celecoxib,200 mg,Capsule
+Tramal,Tramadol,50 mg,Capsule
+Neurontin,Gabapentin,300 mg,Capsule
+Gabapentin,Gabapentin,300 mg,Capsule
+Lyrica,Pregabalin,75 mg,Capsule
+Lyrica,Pregabalin,150 mg,Capsule
+Pregabalin,Pregabalin,75 mg,Capsule
+Eltroxin,Levothyroxine,50 mcg,Tablet
+Eltroxin,Levothyroxine,100 mcg,Tablet
+Levothyroxine,Levothyroxine,50 mcg,Tablet
+Levothyroxine,Levothyroxine,100 mcg,Tablet
+Neo-Mercazole,Carbimazole,5 mg,Tablet
+Neurobion,Vitamin B1/B6/B12,100 mg/200 mg/200 mcg,Tablet
+Methycobal,Mecobalamin,500 mcg,Tablet
+Cac-1000 Plus,Calcium/Vitamin C,Calcium 1000 mg/Vitamin C 1000 mg,Effervescent tablet
+Calcium carbonate,Calcium carbonate,500 mg,Tablet
+Vitamin D3,Cholecalciferol,50000 IU,Capsule
+Folic acid,Folic acid,5 mg,Tablet
+Ferrous sulfate,Ferrous sulfate,200 mg,Tablet
+Augmentin,Amoxicillin/Clavulanic acid,625 mg,Tablet
+Augmentin,Amoxicillin/Clavulanic acid,1 g,Tablet
+Augmentin,Amoxicillin/Clavulanic acid,228 mg/5 ml,Syrup
+Amoxil,Amoxicillin,500 mg,Capsule
+Amoxicillin,Amoxicillin,500 mg,Capsule
+Flagyl,Metronidazole,400 mg,Tablet
+Flagyl,Metronidazole,200 mg/5 ml,Syrup
+Metronidazole,Metronidazole,400 mg,Tablet
+Ciproxin,Ciprofloxacin,500 mg,Tablet
+Ciprofloxacin,Ciprofloxacin,500 mg,Tablet
+Zithromax,Azithromycin,250 mg,Capsule
+Zithromax,Azithromycin,500 mg,Tablet
+Azithromycin,Azithromycin,500 mg,Tablet
+Klaricid,Clarithromycin,500 mg,Tablet
+Septran,Co-trimoxazole,480 mg,Tablet
+Septran DS,Co-trimoxazole,960 mg,Tablet
+Velosef,Cephradine,250 mg,Capsule
+Velosef,Cephradine,500 mg,Capsule
+Ventolin,Salbutamol,100 mcg,Inhaler
+Ventolin,Salbutamol,2 mg/5 ml,Syrup
+Ventolin,Salbutamol,2 mg,Tablet
+Seretide,Salmeterol/Fluticasone,25 mcg/125 mcg,Inhaler
+Symbicort,Budesonide/Formoterol,160 mcg/4.5 mcg,Inhaler
+Singulair,Montelukast,10 mg,Tablet
+Montelukast,Montelukast,10 mg,Tablet
+Mucosolvan,Ambroxol,15 mg/5 ml,Syrup
+Ambroxol,Ambroxol,30 mg,Tablet
+Zyrtec,Cetirizine,10 mg,Tablet
+Cetirizine,Cetirizine,10 mg,Tablet
+Telfast,Fexofenadine,120 mg,Tablet
+Telfast,Fexofenadine,180 mg,Tablet
+Claritin,Loratadine,10 mg,Tablet
+Prednisolone,Prednisolone,5 mg,Tablet
+Dexamethasone,Dexamethasone,0.5 mg,Tablet
+Betnovate,Betamethasone,0.1 %,Cream
+Zyloric,Allopurinol,100 mg,Tablet
+Allopurinol,Allopurinol,300 mg,Tablet
+Colchicine,Colchicine,0.5 mg,Tablet
+Fosamax,Alendronate,70 mg,Tablet
+Sinemet,Levodopa/Carbidopa,250 mg/25 mg,Tablet
+Aricept,Donepezil,5 mg,Tablet
+Aricept,Donepezil,10 mg,Tablet
+Nootropil,Piracetam,800 mg,Tablet
+Tryptanol,Amitriptyline,25 mg,Tablet
+Cipralex,Escitalopram,10 mg,Tablet
+Serc,Betahistine,16 mg,Tablet
+Xalatan,Latanoprost,0.005 %,Drops
+Timolol,Timolol,0.5 %,Drops

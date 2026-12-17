@@ -10,6 +10,7 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.13" />
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.13" />
+    <PackageReference Include="Microsoft.Extensions.AI.Abstractions" Version="10.5.1" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.4">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
@@ -20,6 +21,11 @@
 
   <ItemGroup>
     <ProjectReference Include="..\DawaiSehat.ServiceDefaults\DawaiSehat.ServiceDefaults.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The catalog CSV travels inside the DLL, so it is also in the Docker image. -->
+    <EmbeddedResource Include="Data/Catalog/medicines.csv" LogicalName="medicines.csv" />
   </ItemGroup>
 
 </Project>

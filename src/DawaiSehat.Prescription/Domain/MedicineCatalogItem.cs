@@ -14,4 +14,6 @@ public class MedicineCatalogItem
     public string SearchText { get; set; } = "";
     /// <summary>Gemini embedding (768 numbers). Null until the embedding job has filled it.</summary>
     public Vector? Embedding { get; set; }
+    /// <summary>Which model made the embedding (for example gemini-embedding-001). Vectors of different models cannot be compared, so the seed re-embeds a row when this differs from the current generator.</summary>
+    public string? EmbeddingModel { get; set; }
 }

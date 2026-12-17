@@ -88,6 +88,11 @@ namespace DawaiSehat.Prescription.Data.Migrations
                         .HasColumnType("vector(768)")
                         .HasColumnName("embedding");
 
+                    b.Property<string>("EmbeddingModel")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("embedding_model");
+
                     b.Property<string>("Form")
                         .IsRequired()
                         .HasMaxLength(50)
