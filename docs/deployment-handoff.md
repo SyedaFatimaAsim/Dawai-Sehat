@@ -111,15 +111,17 @@ Before `UseFake=false` works, all four templates (welcome, dose reminder, missed
 
 ## Prescription Service (`src/DawaiSehat.Prescription`), skeleton only
 
-Nothing user-visible yet: the service starts, checks Care's login token, has its own database and answers `GET /prescriptions` (an empty list). Photo upload, Gemini and the medicine catalog data come in later pull requests, and so does their settings (for example `Gemini__ApiKey`; not needed now).
+Nothing user-visible yet: the service starts, checks Care's login token, has its own database and answers `GET /prescriptions` (an empty list). Photo upload and Gemini photo reading come in later pull requests. The medicine catalog data and the seed command exist now (see the rows below).
 
 | Item | Value |
 |---|---|
 | Dockerfile | `src/DawaiSehat.Prescription/Dockerfile`. Build from the repo root: `docker build -f src/DawaiSehat.Prescription/Dockerfile -t dawai-prescription .` Same base image, user, port 8080 and probes as the other two (see "Docker images" below) |
 | Health endpoint | `/health/live` and `/health/ready` (checks the `prescription_db` connection), always on. `/health` and `/alive` remain Development only |
-| Database | PostgreSQL database `prescription_db` (same server as the other two, own database). Tables `medicine_catalog`, `prescriptions`, `prescription_items`, `extraction_runs` (migration `InitialCreate`). The catalog is empty for now. **`prescriptions` will hold prescription photos (bytes, up to 5 MB each) and medicine names**: treat the database like Care's, and plan its backups and size |
+| Database | PostgreSQL database `prescription_db` (same server as the other two, own database). Tables `medicine_catalog`, `prescriptions`, `prescription_items`, `extraction_runs` (migration `InitialCreate`). The catalog is empty until `--seed-catalog` has run. **`prescriptions` will hold prescription photos (bytes, up to 5 MB each) and medicine names**: treat the database like Care's, and plan its backups and size |
 | Extensions | The migration creates the extensions `vector` (pgvector) and `pg_trgm` (`CREATE EXTENSION IF NOT EXISTS`), so the database user that runs `--migrate` needs the right to create them. **Check before the first deploy (these RDS details were NOT verified by Claude; see the AWS documentation for RDS for PostgreSQL):** that your engine version offers both extensions, whether your parameter group restricts extensions, and which role may run `CREATE EXTENSION`. If the migration fails on this, an admin user can run `CREATE EXTENSION vector;` and `CREATE EXTENSION pg_trgm;` once by hand, then `--migrate` can be run again |
 | Kafka, Redis | Not used yet. Prescription neither sends nor reads events in this version |
+| Medicine catalog | CSV `Data/Catalog/medicines.csv` (194 rows) is built into the DLL, so it is inside the image. **Drafted by Claude from general knowledge, NOT medically reviewed: the owner must review it before real use.** Load it with the image argument `--seed-catalog` (see "Run migrations from the image"). Order: `--migrate` first, then `--seed-catalog` (the seed does NOT migrate and fails with "relation does not exist" otherwise). Safe to run again: rows are upserted by their unique key, rows removed from the CSV are not deleted. **A row is embedded again when its embedding is empty or the new column `embedding_model` differs from the generator in use (so switching from the fake generator to Gemini re-embeds everything); a changed row text clears both.** Run ONE seeder at a time (no lock). `--migrate` and `--seed-catalog` cannot be combined: run them one after the other. A failed seed prints a short message and exits with code 1 (log: error type only). Needs migration `AddEmbeddingModel` Needs the connection string and the three Jwt settings (validated at start) |
+| Embeddings | During `--seed-catalog`: with `Gemini__ApiKey` set, each row is embedded with `gemini-embedding-001` (768 numbers) through the Gemini REST API (outbound HTTPS to `generativelanguage.googleapis.com`, 60 s per attempt (120 s in total, raised from the 10 s default of the shared resilience handler for this client only), batches of 50 rows). **Without a key the seed still works and logs "embeddings skipped (no Gemini key)"; the embedding column stays empty** (spelling search with `pg_trgm` works, the vector match does not). Run the seed again after adding the key. The embeddings need a billing-enabled or free-tier key: Claude did not test the real service, only a fake HTTP handler. No vector index yet (194 rows do not need one) |
 | Endpoints | `GET /prescriptions` (Bearer token; returns only the prescriptions of the caregiver in the token's `sub` claim) and the health endpoints |
 | Local PostgreSQL image | The AppHost now starts PostgreSQL from `pgvector/pgvector:pg17` instead of `postgres:17` (same major version, same data folder, so the existing local data volume keeps working; the first start pulls the new image). The Testcontainers tests use the same image. In the cloud use RDS, not this image |
 
@@ -129,6 +131,9 @@ Nothing user-visible yet: the service starts, checks Care's login token, has its
 | `Jwt__SigningKey` | **yes** | **The SAME value as Care's.** Prescription only checks tokens that Care signed; with another value every call gets 401. At least 32 characters; the service refuses to start otherwise |
 | `Jwt__Issuer` | no | The same value as Care's. Required outside Development |
 | `Jwt__Audience` | no | The same value as Care's. Required outside Development |
+| `Gemini__ApiKey` | **yes** | Gemini API key. **Only needed to make embeddings (seed) and, in later pull requests, to read photos; not needed to start the service.** Sent in the header `x-goog-api-key`, never logged, never in a URL |
+| `Gemini__EmbeddingModel` | no | Optional, default `gemini-embedding-001` |
+| `Embeddings__UseFake` | no | `true` = fake embeddings made from letter trigrams, no Gemini. **For development and tests only: the service REFUSES to start with it in the Production environment** (the vectors know spelling, not meaning) |
 | `Cors__AllowedOrigins__0` (and `__1`, ...) | no | Dashboard addresses allowed to call Prescription from a browser (same rules as Care: no trailing slash, `*` refused, empty = no CORS). Methods GET, POST, PUT, DELETE; headers Authorization and Content-Type; no cookies |
 
 - **Migrations are a separate step**, like the other services: run the image once with `--migrate` (see "Run migrations from the image"). It also needs the three Jwt settings, because they are validated at start.
@@ -193,6 +198,13 @@ docker run --rm \
   -e "Jwt__SigningKey=<same secret as Care>" \
   -e "Jwt__Issuer=<issuer>" -e "Jwt__Audience=<audience>" \
   dawai-prescription --migrate
+
+# Prescription: load the medicine catalog AFTER --migrate (add -e "Gemini__ApiKey=<secret>" to also create embeddings)
+docker run --rm \
+  -e "ConnectionStrings__prescription-db=<connection string>" \
+  -e "Jwt__SigningKey=<same secret as Care>" \
+  -e "Jwt__Issuer=<issuer>" -e "Jwt__Audience=<audience>" \
+  dawai-prescription --seed-catalog
 ```
 
 Without the Jwt settings Care's `--migrate` stops with "Jwt:SigningKey must be set". The container must reach the database (same network or security group). In ECS this is a one-off task run with the same task definition and the command override `--migrate`.

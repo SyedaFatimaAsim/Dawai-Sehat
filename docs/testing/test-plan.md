@@ -550,6 +550,59 @@ Skeleton only: database, token check, health, CORS and one list endpoint. Upload
 | PX-42 | API | CORS off by default | `Cors:AllowedOrigins` empty | No CORS headers | P2 | Passing | CorsTests.EmptyConfig_AddsNoCorsHeaders |
 | PX-43 | API | CORS methods and headers limited | Preflight with method PATCH and with header `x-secret` | PUT is allowed; PATCH and `x-secret` are not in the answer lists | P2 | Passing | CorsTests.Preflight_AllowsPutButNotOtherMethodsOrHeaders |
 | PX-44 | Unit | CORS wildcard refused | `Cors:AllowedOrigins` = `*` | Start fails with a message naming `Cors:AllowedOrigins` | P2 | Passing | CorsTests.Start_WithWildcardOrigin_IsRefusedWithAClearMessage |
+| PX-45 to PX-49 | - | Not used | These numbers were left free on purpose (reserved for the skeleton tests); the catalog and embedding tests start at PX-50 | - | - | - | - |
+| PX-50 | Unit | Catalog CSV valid | Header and two valid rows | Two rows with the search text built (lower case, one space between words) | P2 | Passing | CatalogCsvTests.Parse_ValidCsv_ReturnsRows |
+| PX-51 | Unit | Catalog CSV quotes | A field in quotes with a comma and a doubled quote | One field, quotes removed | P2 | Passing | CatalogCsvTests.Parse_QuotedFieldWithCommaAndDoubleQuote_IsOneField |
+| PX-52 | Unit | Catalog CSV missing column | A row with 3 of 4 columns | Error names the line number | P2 | Passing | CatalogCsvTests.Parse_RowWithMissingColumn_ErrorNamesTheLine |
+| PX-53 | Unit | Catalog CSV duplicate key | Same brand, generic, strength and form twice | Error names both line numbers | P2 | Passing | CatalogCsvTests.Parse_DuplicateKey_ErrorNamesBothLines |
+| PX-54 | Unit | Catalog CSV empty field | Empty brand, generic, strength or form (also only spaces) | Error names the line and the column | P2 | Passing | CatalogCsvTests.Parse_EmptyField_ErrorNamesLineAndColumn |
+| PX-55 | Unit | Catalog CSV too long | Strength of 51 characters | Error names the line and the column | P2 | Passing | CatalogCsvTests.Parse_TooLongField_IsRefused |
+| PX-56 | Unit | Catalog CSV wrong header | Header is not brand_name,generic_name,strength,form | Error on line 1 | P2 | Passing | CatalogCsvTests.Parse_WrongHeader_IsRefused |
+| PX-57 | Unit | Built-in catalog is valid | Read the CSV built into the DLL | At least 120 rows, no duplicate key, no parse error | P1 | Passing | CatalogCsvTests.EmbeddedCatalog_IsValid_HasAtLeast120RowsAndNoDuplicateKeys |
+| PX-58 | Unit | Search text normalised | Extra spaces and capitals in the parts | Lower case, trimmed, one space between words | P2 | Passing | CatalogCsvTests.BuildSearchText_TrimsCollapsesSpacesAndLowercases |
+| PX-59 | Unit | Fake embedding deterministic | Same text twice (different capitals) | Identical vectors | P2 | Passing | FakeEmbeddingGeneratorTests.Embed_SameTextTwice_GivesTheSameVector |
+| PX-60 | Unit | Fake embedding shape | A word, one letter, empty text | 768 numbers, length 1 (L2 normalised) | P2 | Passing | FakeEmbeddingGeneratorTests.Embed_AnyText_Gives768NumbersOfLengthOne |
+| PX-61 | Unit | Fake embedding spelling | paracetamol vs paracetmol vs metformin | The misspelling is closer than the unrelated word | P2 | Passing | FakeEmbeddingGeneratorTests.Embed_SimilarSpelling_IsCloserThanAnUnrelatedWord |
+| PX-62 | Unit | Fake embedding batch | Three texts | Three vectors | P3 | Passing | FakeEmbeddingGeneratorTests.GenerateAsync_SeveralTexts_GivesOneVectorEach |
+| PX-63 | Unit | Gemini request | Fake HTTP handler, two texts | URL has no key, the key is only in header `x-goog-api-key`, model and `outputDimensionality` 768 in the body | P1 | Passing | GeminiEmbeddingGeneratorTests.GenerateAsync_SendsKeyInHeaderOnly_AndAsks768Dimensions |
+| PX-64 | Unit | Gemini answer | Fake answer with two vectors of 768 | Two vectors of 768 numbers | P2 | Passing | GeminiEmbeddingGeneratorTests.GenerateAsync_ValidAnswer_ReturnsOne768VectorPerText |
+| PX-65 | Safety | Gemini error without the key | Fake answer 403 whose body repeats the key | Typed exception with the status; the key is not in the message | P1 | Passing | GeminiEmbeddingGeneratorTests.GenerateAsync_ErrorStatus_ThrowsTypedExceptionWithoutTheKey |
+| PX-66 | Unit | Gemini wrong size | Fake answer with 10 numbers instead of 768 | Typed exception | P2 | Passing | GeminiEmbeddingGeneratorTests.GenerateAsync_WrongNumberOfDimensions_Throws |
+| PX-67 | Unit | Gemini batches of 100 | 120 texts | Two requests, 120 vectors | P3 | Passing | GeminiEmbeddingGeneratorTests.GenerateAsync_MoreThan100Texts_IsSentInSeveralRequests |
+| PX-68 | Integration | Seed twice | Seed the built-in catalog twice | Same row count; the second run embeds nothing | P1 | Passing | CatalogSeederTests.Seed_TwiceWithTheEmbeddedCatalog_GivesTheSameRowCount |
+| PX-69 | Integration | Seed with generator | Seed with the fake generator | Every row has an embedding of 768 numbers | P1 | Passing | CatalogSeederTests.Seed_WithGenerator_FillsEveryEmbeddingWith768Numbers |
+| PX-70 | Integration | Seed without generator | No generator (no Gemini key) | No error; rows saved; embeddings stay null | P1 | Passing | CatalogSeederTests.Seed_WithoutGenerator_SavesRowsAndLeavesEmbeddingsNull |
+| PX-71 | Integration | Changed text re-embeds | Seed again with one changed search text | Only that row gets a new embedding | P2 | Passing | CatalogSeederTests.Seed_ChangedSearchText_ReEmbedsOnlyThatRow |
+| PX-72 | Integration | Vector search | Nearest 3 by cosine distance for a misspelled brand ("lipitr atorvastatin 20 mg tablet") | The exact row (Lipitor 20 mg) is first | P2 | Passing | CatalogSeederTests.VectorSearch_MisspelledBrand_ReturnsTheExactRowFirst |
+| PX-73 | Integration | Trigram search | `search_text % 'paracetmol'` | The Paracetamol row is found | P2 | Passing | CatalogSeederTests.TrigramSearch_MisspelledName_FindsTheRow |
+| PX-74 | Unit | Catalog CSV unclosed quote | A quote that is never closed | Error names the line where the field started | P2 | Passing | CatalogCsvEdgeCaseTests.Parse_UnclosedQuote_ErrorNamesTheLine |
+| PX-75 | Unit | Catalog CSV blank lines | Empty and spaces-only lines between rows | Skipped; the line number of a later bad row is still the real file line | P3 | Passing | CatalogCsvEdgeCaseTests.Parse_BlankLines_AreSkippedAndLineNumbersStayRight |
+| PX-76 | Unit | Catalog CSV no final line break | Last row has no line break | Last row is read | P3 | Passing | CatalogCsvEdgeCaseTests.Parse_NoLineBreakAtTheEnd_ReadsTheLastRow |
+| PX-77 | Unit | Catalog CSV mixed line breaks | LF and CRLF in one file | All rows read | P3 | Passing | CatalogCsvEdgeCaseTests.Parse_MixedLfAndCrlf_ReadsAllRows |
+| PX-78 | Unit | Catalog CSV text after closing quote | `"abc"def` and `"Para" x` | Refused with the line number (not silently accepted) | P2 | Passing | CatalogCsvEdgeCaseTests.Parse_TextAfterAClosingQuote_IsRefusedWithTheLine |
+| PX-79 | Unit | Catalog CSV quote in unquoted field | `Pan"adol` | Refused with the line number | P3 | Passing | CatalogCsvEdgeCaseTests.Parse_QuoteInsideAnUnquotedField_IsRefused |
+| PX-80 | Unit | Catalog search text too long | Parts within their limits but 503 characters together | Refused with line number (column is 500) | P2 | Passing | CatalogCsvEdgeCaseTests.Parse_SearchTextLongerThanTheColumn_IsRefusedWithTheLine |
+| PX-81 | Unit | Embedding setup without key | No key, no fake | No generator registered, no failure | P1 | Passing | EmbeddingSetupTests.NoKeyAndNoFake_RegistersNoGenerator_AndStartsFine |
+| PX-82 | Unit | Embedding setup fake | `Embeddings:UseFake=true` | Fake generator | P2 | Passing | EmbeddingSetupTests.UseFake_RegistersTheFakeGenerator |
+| PX-83 | Unit | Embedding setup Gemini | `Gemini:ApiKey` set | Gemini generator; model id = `Gemini:EmbeddingModel` | P2 | Passing | EmbeddingSetupTests.ApiKey_RegistersTheGeminiGenerator_WithItsModelId |
+| PX-84 | Safety | Fake refused in Production | `UseFake=true` in the Production environment | Start-up error naming `Embeddings:UseFake` | P1 | Passing | EmbeddingSetupTests.UseFake_InProduction_IsRefusedWithAClearMessage |
+| PX-85 | Unit | Key trimmed in options | Key ends with a line break | Stored without it | P2 | Passing | EmbeddingSetupTests.ApiKeyWithLineBreak_IsTrimmed |
+| PX-86 | Unit | Longer timeout for embeddings | Resilience options of the Gemini client | Attempt timeout 60 s, total longer (default is 10 s) | P2 | Passing | EmbeddingSetupTests.GeminiClient_HasALongerAttemptTimeoutThanTheDefault |
+| PX-87 | Unit | Gemini key with line break | Key ends with `\n` | Header has the trimmed key | P2 | Passing | GeminiRobustnessTests.ApiKeyWithLineBreak_IsTrimmedInTheHeader |
+| PX-88 | Safety | Invalid key format | HTTP stack throws FormatException quoting the key | Typed exception; key in no message, no inner exception, no log line | P1 | Passing | GeminiRobustnessTests.InvalidKeyFormat_NeverPutsTheKeyInAnExceptionMessageOrLog |
+| PX-89 | Unit | Gemini 429 | Status 429 | Typed exception with `StatusCode` 429; log line has the status, not the key | P1 | Passing | GeminiRobustnessTests.Status429_ThrowsTypedExceptionWithTheStatus_AndLogsIt |
+| PX-90 | Unit | Gemini network error | HttpRequestException | Typed exception with the inner exception | P2 | Passing | GeminiRobustnessTests.NetworkError_IsWrappedWithTheInnerException |
+| PX-91 | Unit | Gemini timeout and open circuit | TimeoutRejectedException, TaskCanceled by timeout, BrokenCircuitException | All wrapped in the typed exception with the inner exception | P2 | Passing | GeminiRobustnessTests.Timeouts_AndOpenCircuit_AreWrappedInOurTypedException |
+| PX-92 | Unit | Caller cancels | Cancellation token cancelled | OperationCanceledException (not wrapped) | P3 | Passing | GeminiRobustnessTests.CallerCancellation_IsNotWrapped |
+| PX-93 | Unit | Gemini wrong vector count | 1 vector for 2 texts | Typed exception | P2 | Passing | GeminiRobustnessTests.WrongNumberOfVectors_Throws |
+| PX-94 | Unit | Gemini taskType | Option `taskType` given, and not given | Sent in every request; omitted when not given | P2 | Passing | GeminiRobustnessTests.TaskType_FromOptions_IsSentPerRequest_AndOmittedWhenNotGiven |
+| PX-95 | Unit | Both flags message | `--migrate` with `--seed-catalog` | Message tells to use one at a time (exit code 1 in Program.cs) | P3 | Passing | SeedCommandTests.BothFlagsMessage_SaysToRunMigrateFirst |
+| PX-96 | Integration | Another model re-embeds | Seed with the fake model, then with a generator of another model id | All rows embedded again, `embedding_model` updated | P1 | Passing | EmbeddingModelTests.Seed_WithAnotherModelId_ReEmbedsEveryRow |
+| PX-97 | Integration | Same model keeps vectors | Seed twice with the same model id | Second run embeds 0 rows | P1 | Passing | EmbeddingModelTests.Seed_WithTheSameModelId_KeepsTheVectors |
+| PX-98 | Integration | Old rows without model | Rows with an embedding but `embedding_model` null | Embedded again | P2 | Passing | EmbeddingModelTests.Seed_RowsWithEmbeddingButNoModel_AreEmbeddedAgain |
+| PX-99 | Integration | Seeder asks RETRIEVAL_DOCUMENT | Seed with a recording generator | Every call has `taskType` = `RETRIEVAL_DOCUMENT` | P2 | Passing | EmbeddingModelTests.Seed_AsksForTheDocumentTaskType |
+| PX-100 | Integration | Seed command fails friendly | Seed on a database without tables | Exit code 1; the message says to run `--migrate`; no stack trace | P1 | Passing | EmbeddingModelTests.SeedCommand_OnUnmigratedDatabase_ReturnsExitCode1WithAShortHint |
+| PX-101 | Integration | Seed command success | Seed on a migrated database, no generator | Exit code 0, at least 120 rows | P2 | Passing | EmbeddingModelTests.SeedCommand_Success_ReturnsExitCode0 |
 
 ### 3.7 Safety
 

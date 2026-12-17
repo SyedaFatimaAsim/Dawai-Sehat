@@ -1,6 +1,8 @@
 using DawaiSehat.Prescription;
 using DawaiSehat.Prescription.Data;
 using DawaiSehat.Prescription.Domain;
+using DawaiSehat.Prescription.Features.Catalog;
+using DawaiSehat.Prescription.Features.Embeddings;
 using DawaiSehat.Prescription.Features.Prescriptions;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
@@ -12,6 +14,10 @@ builder.AddServiceDefaults();
 
 builder.Services.AddOpenApi();
 builder.Services.AddDashboardCors(); // only used when Cors:AllowedOrigins is set
+
+// Embeddings for the medicine catalog: fake (Embeddings:UseFake), Gemini (Gemini:ApiKey) or none. Never fails at start.
+builder.Services.AddEmbeddings(builder.Configuration, builder.Environment);
+builder.Services.AddScoped<CatalogSeeder>();
 
 // ValidateOnStart: a missing or short signing key stops the app at start, instead of failing at the first request.
 builder.Services.AddOptions<JwtOptions>()
@@ -81,9 +87,17 @@ app.MapPrescriptions();
 
 var hasDatabase = !string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("prescription-db"));
 var migrateOnly = args.Contains("--migrate");
+var seedOnly = args.Contains("--seed-catalog");
 
-// --migrate is a one-shot deployment step: without a database it fails loudly instead of starting the web server.
-DatabaseStartup.EnsureConnectionString(hasDatabase, migrateOnly, app.Environment.IsDevelopment());
+if (migrateOnly && seedOnly)
+{
+    Console.Error.WriteLine(SeedCommand.BothFlagsMessage);
+    Environment.ExitCode = 1;
+    return;
+}
+
+// --migrate and --seed-catalog are one-shot deployment steps: without a database they fail loudly instead of starting the web server.
+DatabaseStartup.EnsureConnectionString(hasDatabase, migrateOnly || seedOnly, app.Environment.IsDevelopment());
 
 if (!hasDatabase)
 {
@@ -96,6 +110,14 @@ if (hasDatabase && (migrateOnly || app.Environment.IsDevelopment()))
     using var scope = app.Services.CreateScope();
     await scope.ServiceProvider.GetRequiredService<PrescriptionDbContext>().Database.MigrateAsync();
     if (migrateOnly) return;
+}
+
+// `dotnet run -- --seed-catalog` fills medicine_catalog from the built-in CSV and exits. It does NOT migrate: run --migrate first.
+if (seedOnly)
+{
+    using var scope = app.Services.CreateScope();
+    Environment.ExitCode = await SeedCommand.RunAsync(scope.ServiceProvider.GetRequiredService<CatalogSeeder>(), Console.Error, app.Logger);
+    return;
 }
 
 app.Run();

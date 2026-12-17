@@ -6,7 +6,7 @@ Date of the runs: 12 Dec 2026 (end to end); the .NET counts in section 4 are fro
 
 Tested: the Reminder service (WhatsApp send, webhook, reply parsing, scheduler, follow-up, Missed, outbox), the Care service (login, patients, medicines, outbox, alerts, today view), the Kafka consumers on both sides, health endpoints, the React dashboard, and one end-to-end click-through of the whole reminder loop.
 
-The Prescription service is only a skeleton (database with the `vector` extension, token check, health, CORS, an empty list endpoint) and only that is tested (PX-01 to PX-44).
+The Prescription service is only a skeleton (database with the `vector` extension, token check, health, CORS, an empty list endpoint) plus the medicine catalog data and its embeddings plumbing (CSV reader, seed, fake and Gemini embedding generators; Gemini only against a fake HTTP handler, never the real service) and only that is tested (PX-01 to PX-101; PX-45 to PX-49 are unused numbers).
 
 Not built, so not tested: Prescription upload, Gemini and RAG, Gateway, Redis lock, voice notes. Their rows in the plan (RX-*, DS-09, WH-09, SF-02 to SF-06 and others) have the status Planned.
 
@@ -38,7 +38,7 @@ cd web && npm run e2e                             # end-to-end test, needs the s
 |---|---|---|---|---|
 | Reminder (`tests/DawaiSehat.Reminder.Tests`) | 406 | 406 | 0 | `dotnet test`, 15 Dec 2026 |
 | Care (`tests/DawaiSehat.Care.Tests`) | 373 | 373 | 0 | `dotnet test`, 15 Dec 2026 |
-| Prescription (`tests/DawaiSehat.Prescription.Tests`) | 34 (15 fast, 19 Integration) | 34 | 0 | `dotnet test`, 16 Dec 2026 |
+| Prescription (`tests/DawaiSehat.Prescription.Tests`) | 92 (61 fast, 31 Integration) | 92 | 0 | `dotnet test`, 17 Dec 2026 |
 | Dashboard unit tests (`web/`) | 41 | 41 | 0 | `npm test`, 15 Dec 2026 (7 files) |
 | End to end (Playwright) | 7 plan rows (E2E-01, 02, 04, 05, 06, 07 in one spec, plus E2E-08 by script) | all passing | 0 | Run of 12 Dec 2026, about 4.7 minutes. Taken from the test plan; **not re-run for this report** |
 

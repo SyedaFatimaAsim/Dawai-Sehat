@@ -26,8 +26,9 @@ public class PrescriptionDbContext(DbContextOptions<PrescriptionDbContext> optio
             e.Property(x => x.GenericName).HasMaxLength(200).IsRequired();
             e.Property(x => x.Strength).HasMaxLength(50).IsRequired();
             e.Property(x => x.Form).HasMaxLength(50).IsRequired();
-            e.Property(x => x.SearchText).HasMaxLength(500).IsRequired();
-            e.Property(x => x.Embedding).HasColumnType("vector(768)");
+            e.Property(x => x.SearchText).HasMaxLength(CatalogCsv.MaxSearchTextLength).IsRequired();
+            e.Property(x => x.EmbeddingModel).HasMaxLength(100);
+            e.Property(x => x.Embedding).HasColumnType($"vector({EmbeddingDefaults.Dimensions})");
 
             // The same product is listed once.
             e.HasIndex(x => new { x.BrandName, x.GenericName, x.Strength, x.Form }).IsUnique().HasDatabaseName("ux_medicine_catalog_product");
