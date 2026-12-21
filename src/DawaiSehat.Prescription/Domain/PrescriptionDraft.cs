@@ -15,6 +15,8 @@ public class PrescriptionDraft
     public PrescriptionStatus Status { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime? ConfirmedAt { get; set; }
+    /// <summary>Error type only (for example "ReaderTimeout") when Status is Failed. Never prescription content.</summary>
+    public string? FailureReason { get; set; }
     public List<PrescriptionItem> Items { get; set; } = [];
 }
 
@@ -27,7 +29,11 @@ public class PrescriptionItem
     public string ExtractedName { get; set; } = "";
     public string? Strength { get; set; }
     public string? Dose { get; set; }
+    /// <summary>Times per day as digits, for example "2".</summary>
     public string? Times { get; set; }
+    public string? Duration { get; set; }
+    /// <summary>"before food" or "after food".</summary>
+    public string? FoodInstruction { get; set; }
     public Guid? MatchedMedicineId { get; set; }
     public double? Confidence { get; set; }
     public PrescriptionItemStatus Status { get; set; }
@@ -44,4 +50,15 @@ public class ExtractionRun
     public int DurationMs { get; set; }
     public string? ErrorType { get; set; }
     public DateTime CreatedAt { get; set; }
+}
+
+/// <summary>
+/// How many uploads a caregiver started on one UTC day. It only ever goes up: deleting a prescription does not lower it,
+/// so "delete and upload again" cannot get around the daily limit. No prescription content, only an id, a date and a number.
+/// </summary>
+public class UploadCounter
+{
+    public Guid CaregiverId { get; set; }
+    public DateOnly Day { get; set; }
+    public int Count { get; set; }
 }

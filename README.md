@@ -59,7 +59,7 @@ flowchart LR
 - The services never read each other's database. They talk through Kafka events. Each service writes its events to an **outbox** table in the same database transaction as the change, and a background job publishes them.
 - Topics: `care.patients` (`PatientRegistered`) and `care.medications` (`MedicationScheduleChanged`) from Care to Reminder. `doses` (`DoseTaken`, `DoseMissed`, `PatientUnwell`) from Reminder to Care.
 - The dashboard talks to Care only.
-- **Prescription** exists only as a skeleton (not in the diagram, nothing user-visible yet): own database `prescription_db` with the `vector` and `pg_trgm` extensions, checking of Care's login token, health endpoints and an empty `GET /prescriptions`. A starter catalog of 194 medicines (`medicines.csv`, drafted by Claude from general knowledge, NOT medically reviewed) can be loaded with `--seed-catalog`; embeddings for it need a Gemini API key (without one they are skipped and only spelling search works later). Upload, photo reading with Gemini and the RAG match are not built. It does not use Kafka yet.
+- **Prescription** (not in the diagram, no dashboard screen yet): own database `prescription_db` with the `vector` and `pg_trgm` extensions, checking of Care's login token, health endpoints, and **photo upload with reading**: `POST /prescriptions` takes a JPEG or PNG (up to 5 MB, content type and first bytes checked, 20 uploads per caregiver per UTC day, counted in a table so deleting does not give a place back), a reader returns the medicine lines (name, strength, dose, times per day, duration, before/after food) as a draft list, and `GET`, `GET /image` and `DELETE` work for the owner only. The reader is a fake (`PrescriptionReader:UseFake`, development only) or the Gemini vision model (`Gemini:ApiKey`); **the Gemini reader was tested only against a fake HTTP handler plus one manual call, not in CI against the real service**. Without a key an upload answers 503. **Matching the items to the medicine catalog (RAG) and the dashboard screen are not built yet; items stay unmatched.** A starter catalog of 194 medicines (`medicines.csv`, drafted by Claude from general knowledge, NOT medically reviewed) can be loaded with `--seed-catalog`; embeddings need a Gemini key. It does not use Kafka.
 
 Full design and the reasons: [docs/architecture.md](docs/architecture.md) and [ADR 001](docs/decisions/001-microservices.md).
 
@@ -94,7 +94,7 @@ Full design and the reasons: [docs/architecture.md](docs/architecture.md) and [A
 src/
   DawaiSehat.Care/            caregivers, patients, medicines, alerts, today view
   DawaiSehat.Reminder/        scheduler, webhook, reply parsing, follow-up, outbox
-  DawaiSehat.Prescription/    skeleton plus medicine catalog CSV, seed command, embedding generators (no upload yet)
+  DawaiSehat.Prescription/    upload and photo reading (fake or Gemini), medicine catalog CSV, seed command, embedding generators (no matching yet)
   DawaiSehat.Contracts/       event records and topic names only
   DawaiSehat.ServiceDefaults/ shared setup (health, telemetry)
   DawaiSehat.AppHost/         .NET Aspire: local run of everything
@@ -128,7 +128,7 @@ In a second terminal: `cd web`, `npm ci`, `npm run dev`, then open http://localh
 - `dotnet test` runs all .NET tests. The integration tests start PostgreSQL in Docker, so Docker must be running. `dotnet test --filter "Category!=Integration"` runs only the fast ones.
 - `npm test` in `web/` runs the dashboard tests.
 - Results, how to run the end-to-end test, safety coverage and known gaps: [docs/testing/test-report.md](docs/testing/test-report.md).
-- Last verified counts (15 Dec 2026): Reminder 406, Care 373, Prescription 92 (17 Dec), dashboard 41. All passing.
+- Last verified counts: Reminder 406 and Care 373 (15 Dec 2026), Prescription 170 (19 Dec 2026), dashboard 41 (15 Dec 2026). All passing.
 
 ## Demo video
 
@@ -148,7 +148,7 @@ A recorded click-through (about 8 to 10 minutes, no sound) is made by `npm run e
 
 Not built yet:
 
-- **Prescription features** (photo upload, Gemini, RAG over a medicine catalog, a dashboard screen). Only the skeleton and the catalog data with its embedding code exist (no photo upload, no matching yet) (see [ADR 002](docs/decisions/002-prescription-service.md)); medicines are still added by hand.
+- **Prescription features** (photo upload, Gemini, RAG over a medicine catalog, a dashboard screen). Photo upload and reading exist, plus the catalog data with its embedding code (no matching against the catalog, no confirm step, no dashboard screen yet) (see [ADR 002](docs/decisions/002-prescription-service.md)); medicines are still added by hand.
 - **Gateway (YARP).** The dashboard calls Care directly.
 - **Redis lock.** Run exactly one Reminder instance and one Care instance for now.
 - **Voice notes.** A voice message is stored and ignored.

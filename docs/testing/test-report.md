@@ -6,9 +6,9 @@ Date of the runs: 12 Dec 2026 (end to end); the .NET counts in section 4 are fro
 
 Tested: the Reminder service (WhatsApp send, webhook, reply parsing, scheduler, follow-up, Missed, outbox), the Care service (login, patients, medicines, outbox, alerts, today view), the Kafka consumers on both sides, health endpoints, the React dashboard, and one end-to-end click-through of the whole reminder loop.
 
-The Prescription service is only a skeleton (database with the `vector` extension, token check, health, CORS, an empty list endpoint) plus the medicine catalog data and its embeddings plumbing (CSV reader, seed, fake and Gemini embedding generators; Gemini only against a fake HTTP handler, never the real service) and only that is tested (PX-01 to PX-101; PX-45 to PX-49 are unused numbers).
+The Prescription service has a database with the `vector` extension, token check, health, CORS, photo upload with reading (fake reader; the Gemini reader only against a fake HTTP handler, never the real service) and its list, get, image and delete endpoints, plus the medicine catalog data and its embeddings plumbing (CSV reader, seed, fake and Gemini embedding generators; Gemini only against a fake HTTP handler, never the real service) and only that is tested (PX-01 to PX-163; PX-45 to PX-49 are unused numbers).
 
-Not built, so not tested: Prescription upload, Gemini and RAG, Gateway, Redis lock, voice notes. Their rows in the plan (RX-*, DS-09, WH-09, SF-02 to SF-06 and others) have the status Planned.
+Not built, so not tested: matching of prescription items against the catalog (RAG), a dashboard screen for prescriptions, the real Gemini vision call (not run in CI), Gateway, Redis lock, voice notes. Their rows in the plan (RX-*, DS-09, WH-09, SF-02 to SF-06 and others) have the status Planned.
 
 ## 2. Environment
 
@@ -38,7 +38,7 @@ cd web && npm run e2e                             # end-to-end test, needs the s
 |---|---|---|---|---|
 | Reminder (`tests/DawaiSehat.Reminder.Tests`) | 406 | 406 | 0 | `dotnet test`, 15 Dec 2026 |
 | Care (`tests/DawaiSehat.Care.Tests`) | 373 | 373 | 0 | `dotnet test`, 15 Dec 2026 |
-| Prescription (`tests/DawaiSehat.Prescription.Tests`) | 92 (61 fast, 31 Integration) | 92 | 0 | `dotnet test`, 17 Dec 2026 |
+| Prescription (`tests/DawaiSehat.Prescription.Tests`) | 170 (106 fast, 64 Integration) | 170 | 0 | `dotnet test`, 19 Dec 2026 |
 | Dashboard unit tests (`web/`) | 41 | 41 | 0 | `npm test`, 15 Dec 2026 (7 files) |
 | End to end (Playwright) | 7 plan rows (E2E-01, 02, 04, 05, 06, 07 in one spec, plus E2E-08 by script) | all passing | 0 | Run of 12 Dec 2026, about 4.7 minutes. Taken from the test plan; **not re-run for this report** |
 
@@ -106,3 +106,4 @@ Only fixes that the git history or the test plan names as review or end-to-end f
 | End-to-end run | On a fresh Kafka the first medicine reached Reminder 3.5 minutes late (default topic refresh is 5 minutes). Both consumers now refresh every 5 seconds | PR #24 (RM-80, CA-131) |
 | End-to-end run | An Unwell alert showed "Medicines not listed" | PR #24 (WEB-31) |
 | End-to-end run | "Log out" broke into two lines on a phone screen | PR #24 (E2E-07) |
+| Own test run | Prescription upload without a reader answered 415 instead of 503: an unregistered interface parameter was read from the request body. Fixed with `[FromServices]` (PX-144) | P3 (this branch) |
