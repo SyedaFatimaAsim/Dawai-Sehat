@@ -157,6 +157,11 @@ namespace DawaiSehat.Prescription.Data.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
 
+                    b.Property<string>("FailureReason")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("failure_reason");
+
                     b.Property<byte[]>("Image")
                         .IsRequired()
                         .HasColumnType("bytea")
@@ -203,11 +208,21 @@ namespace DawaiSehat.Prescription.Data.Migrations
                         .HasColumnType("character varying(100)")
                         .HasColumnName("dose");
 
+                    b.Property<string>("Duration")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("duration");
+
                     b.Property<string>("ExtractedName")
                         .IsRequired()
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)")
                         .HasColumnName("extracted_name");
+
+                    b.Property<string>("FoodInstruction")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("food_instruction");
 
                     b.Property<Guid?>("MatchedMedicineId")
                         .HasColumnType("uuid")
@@ -228,8 +243,8 @@ namespace DawaiSehat.Prescription.Data.Migrations
                         .HasColumnName("status");
 
                     b.Property<string>("Strength")
-                        .HasMaxLength(50)
-                        .HasColumnType("character varying(50)")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
                         .HasColumnName("strength");
 
                     b.Property<string>("Times")
@@ -251,6 +266,25 @@ namespace DawaiSehat.Prescription.Data.Migrations
 
                             t.HasCheckConstraint("ck_prescription_items_status", "status IN ('Pending', 'Accepted', 'Rejected', 'Added')");
                         });
+                });
+
+            modelBuilder.Entity("DawaiSehat.Prescription.Domain.UploadCounter", b =>
+                {
+                    b.Property<Guid>("CaregiverId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("caregiver_id");
+
+                    b.Property<DateOnly>("Day")
+                        .HasColumnType("date")
+                        .HasColumnName("day");
+
+                    b.Property<int>("Count")
+                        .HasColumnType("integer")
+                        .HasColumnName("count");
+
+                    b.HasKey("CaregiverId", "Day");
+
+                    b.ToTable("upload_counters", (string)null);
                 });
 
             modelBuilder.Entity("DawaiSehat.Prescription.Domain.ExtractionRun", b =>

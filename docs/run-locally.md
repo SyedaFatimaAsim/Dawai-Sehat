@@ -57,12 +57,25 @@ Usual addresses with the `http` launch profile:
 | Aspire dashboard | http://localhost:15144 |
 | Care (the dashboard talks to it) | http://localhost:5070 |
 | Reminder (the webhook is here) | http://localhost:5069 |
-| Prescription (skeleton: `GET /prescriptions` needs a Care token) | http://localhost:5071 |
+| Prescription (upload and photo reading, needs a Care token, see below) | http://localhost:5071 |
 | React dashboard | http://localhost:5173 |
 
 Check a service: open `http://localhost:5070/health/ready`. `Healthy` means it works and its database answers.
 
 Stop with `Ctrl+C` in each terminal. The Docker containers stay; the next start is faster. Your data stays in the Docker volume.
+
+### Try a prescription upload (Prescription)
+
+Without a Gemini key the service has no reader and an upload answers 503. To try it locally with the fake reader (it ignores the photo and returns three fixed medicines), switch it on with an **environment variable** before starting the AppHost (PowerShell: `$env:PrescriptionReader__UseFake = "true"`). Do not pass it as a command-line option: in this setup command-line options were not read. The fake reader is refused in Production. For the real reader set `dotnet user-secrets set "Gemini:ApiKey" "<your key>" --project src/DawaiSehat.Prescription` (not tested against the real service in CI).
+
+Get a token from Care (log in), then upload any small JPEG or PNG (max 5 MB; the file must really be an image, a renamed text file is refused):
+
+```powershell
+$login = Invoke-RestMethod -Method Post -Uri http://localhost:5070/auth/login -ContentType "application/json" -Body '{"email":"<your email>","password":"<your password>"}'
+curl.exe -s -X POST http://localhost:5071/prescriptions -H "Authorization: Bearer $($login.accessToken)" -F "file=@photo.jpg;type=image/jpeg"
+```
+
+The answer is 201 with `status` `Ready` and the items (Metformin, Amlodipine, Panadol). Then `GET /prescriptions`, `GET /prescriptions/{id}`, `GET /prescriptions/{id}/image` and `DELETE /prescriptions/{id}` work with the same token. Matching against the catalog and a dashboard screen do not exist yet. More than 20 uploads per day (`Prescriptions:DailyUploadLimit`) give 429.
 
 ### Load the medicine catalog (Prescription)
 

@@ -11,6 +11,7 @@ public class PrescriptionDbContext(DbContextOptions<PrescriptionDbContext> optio
     public DbSet<PrescriptionDraft> Prescriptions => Set<PrescriptionDraft>();
     public DbSet<PrescriptionItem> PrescriptionItems => Set<PrescriptionItem>();
     public DbSet<ExtractionRun> ExtractionRuns => Set<ExtractionRun>();
+    public DbSet<UploadCounter> UploadCounters => Set<UploadCounter>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -42,6 +43,7 @@ public class PrescriptionDbContext(DbContextOptions<PrescriptionDbContext> optio
             e.HasKey(x => x.Id);
             e.Property(x => x.Image).IsRequired(); // bytea
             e.Property(x => x.ContentType).HasMaxLength(100).IsRequired();
+            e.Property(x => x.FailureReason).HasMaxLength(100);
             e.Property(x => x.Status).HasConversion<string>().HasMaxLength(20).IsRequired();
             // The database is the last wall: size within 1 byte to 5 MB, size_bytes tells the truth, status is a known value.
             e.ToTable(t =>
@@ -60,9 +62,11 @@ public class PrescriptionDbContext(DbContextOptions<PrescriptionDbContext> optio
             e.ToTable("prescription_items");
             e.HasKey(x => x.Id);
             e.Property(x => x.ExtractedName).HasMaxLength(200).IsRequired();
-            e.Property(x => x.Strength).HasMaxLength(50);
+            e.Property(x => x.Strength).HasMaxLength(100);
             e.Property(x => x.Dose).HasMaxLength(100);
             e.Property(x => x.Times).HasMaxLength(100);
+            e.Property(x => x.Duration).HasMaxLength(100);
+            e.Property(x => x.FoodInstruction).HasMaxLength(20);
             e.Property(x => x.Status).HasConversion<string>().HasMaxLength(20).IsRequired();
             // No match found in the catalog is normal; deleting a catalog row must not delete drafts.
             e.HasOne<MedicineCatalogItem>().WithMany().HasForeignKey(x => x.MatchedMedicineId).OnDelete(DeleteBehavior.SetNull);
@@ -83,6 +87,12 @@ public class PrescriptionDbContext(DbContextOptions<PrescriptionDbContext> optio
             e.Property(x => x.ErrorType).HasMaxLength(100);
             e.HasOne<PrescriptionDraft>().WithMany().HasForeignKey(x => x.PrescriptionId).OnDelete(DeleteBehavior.Cascade);
             e.HasIndex(x => x.PrescriptionId).HasDatabaseName("ix_extraction_runs_prescription_id");
+        });
+
+        modelBuilder.Entity<UploadCounter>(e =>
+        {
+            e.ToTable("upload_counters");
+            e.HasKey(x => new { x.CaregiverId, x.Day });
         });
 
         UseSnakeCaseColumns(modelBuilder);

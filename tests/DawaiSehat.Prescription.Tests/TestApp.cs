@@ -5,6 +5,7 @@ using System.Text;
 using DawaiSehat.Prescription.Data;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
@@ -22,11 +23,15 @@ public sealed class TestApp : IDisposable
 
     public static string NewSigningKey() => Convert.ToBase64String(RandomNumberGenerator.GetBytes(48));
 
+    // A developer machine may hold a REAL Gemini key in user-secrets (the test host runs as Development and would read it).
+    // Environment variables rank above user-secrets, so an empty one hides the real key: tests never call the real Gemini.
+    static TestApp() => Environment.SetEnvironmentVariable("Gemini__ApiKey", "");
+
     private readonly WebApplicationFactory<Program> _factory;
 
     // Pass "" for a setting to simulate it missing (an empty value overrides appsettings.Development.json).
     public TestApp(string? connectionString, string? signingKey = null, string issuer = Issuer, string audience = Audience,
-        IReadOnlyDictionary<string, string?>? settings = null)
+        IReadOnlyDictionary<string, string?>? settings = null, Action<IServiceCollection>? configureServices = null)
     {
         SigningKey = signingKey ?? NewSigningKey();
         _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
@@ -37,6 +42,7 @@ public sealed class TestApp : IDisposable
             b.UseSetting("Jwt:Issuer", issuer);
             b.UseSetting("Jwt:Audience", audience);
             foreach (var (key, value) in settings ?? new Dictionary<string, string?>()) b.UseSetting(key, value);
+            if (configureServices is not null) b.ConfigureTestServices(configureServices); // runs after the app's own registrations
         });
     }
 

@@ -3,6 +3,7 @@ using DawaiSehat.Prescription.Data;
 using DawaiSehat.Prescription.Domain;
 using DawaiSehat.Prescription.Features.Catalog;
 using DawaiSehat.Prescription.Features.Embeddings;
+using DawaiSehat.Prescription.Features.Extraction;
 using DawaiSehat.Prescription.Features.Prescriptions;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
@@ -18,6 +19,10 @@ builder.Services.AddDashboardCors(); // only used when Cors:AllowedOrigins is se
 // Embeddings for the medicine catalog: fake (Embeddings:UseFake), Gemini (Gemini:ApiKey) or none. Never fails at start.
 builder.Services.AddEmbeddings(builder.Configuration, builder.Environment);
 builder.Services.AddScoped<CatalogSeeder>();
+
+// Prescription photo reader: fake (PrescriptionReader:UseFake), Gemini (Gemini:ApiKey) or none. Never fails at start (UseFake in Production does).
+builder.Services.AddPrescriptionReader(builder.Configuration, builder.Environment);
+builder.Services.AddSingleton(TimeProvider.System);
 
 // ValidateOnStart: a missing or short signing key stops the app at start, instead of failing at the first request.
 builder.Services.AddOptions<JwtOptions>()
