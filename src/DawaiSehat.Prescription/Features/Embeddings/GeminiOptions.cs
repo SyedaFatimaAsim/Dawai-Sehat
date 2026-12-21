@@ -7,5 +7,7 @@ public sealed class GeminiOptions
     public string EmbeddingModel { get; set; } = "gemini-embedding-001";
     /// <summary>The model that reads prescription photos (Gemini:VisionModel).</summary>
     public string VisionModel { get; set; } = "gemini-2.5-flash";
+    /// <summary>The model that picks the catalog match (Gemini:MatchModel). Empty = VisionModel.</summary>
+    public string MatchModel { get; set; } = "";
     public string BaseUrl { get; set; } = "https://generativelanguage.googleapis.com/";
 }
