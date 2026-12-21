@@ -4,6 +4,7 @@ using DawaiSehat.Prescription.Domain;
 using DawaiSehat.Prescription.Features.Catalog;
 using DawaiSehat.Prescription.Features.Embeddings;
 using DawaiSehat.Prescription.Features.Extraction;
+using DawaiSehat.Prescription.Features.Matching;
 using DawaiSehat.Prescription.Features.Prescriptions;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
@@ -23,6 +24,8 @@ builder.Services.AddScoped<CatalogSeeder>();
 // Prescription photo reader: fake (PrescriptionReader:UseFake), Gemini (Gemini:ApiKey) or none. Never fails at start (UseFake in Production does).
 builder.Services.AddPrescriptionReader(builder.Configuration, builder.Environment);
 builder.Services.AddSingleton(TimeProvider.System);
+// Catalog matching of the read medicines (RAG): Gemini or spelling-only, see MatchingSetup.
+builder.Services.AddMedicineMatching(builder.Configuration);
 
 // ValidateOnStart: a missing or short signing key stops the app at start, instead of failing at the first request.
 builder.Services.AddOptions<JwtOptions>()

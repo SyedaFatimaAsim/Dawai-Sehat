@@ -657,6 +657,41 @@ Skeleton only: database, token check, health, CORS and one list endpoint. Upload
 | PX-161 | Integration | Rejected files cost nothing | Limit 1: a text file (415), an empty file (400), then a real JPEG | The JPEG still gets 201 | P1 | Passing | UploadTests.Upload_RejectedFiles_DoNotUseUpTheDailyPlace |
 | PX-162 | Integration | Failure reason is a fixed set | Reader throws an error type with free text | `failureReason` and `extraction_runs.error_type` are "ReaderError" | P1 | Passing | UploadTests.Upload_UnknownReaderErrorType_IsStoredAsReaderError |
 | PX-163 | Integration | Counter table | Migrate an empty database | Table `upload_counters` exists | P2 | Passing | ExtractionMigrationTests.Migrate_CreatesTheUploadCountersTable |
+| PX-164 | Unit | Same strength, written differently | "500mg", "1g", "50/500mg", "120mg/5ml", no strength | No mismatch | P1 | Passing | MatchRulesTests.Strength_WrittenDifferently_IsTheSame |
+| PX-165 | Unit | Different or unreadable strength | "850 mg" against "500 mg", "two spoons" | Mismatch (a doubt is shown) | P1 | Passing | MatchRulesTests.Strength_DifferentOrNotUnderstood_CountsAsDifferent |
+| PX-166 | Unit | Confidence cap and clamp | Mismatch; values below 0, above 1, not a number | Mismatch caps at 0.5; always 0 to 1 | P1 | Passing | MatchRulesTests.Safety_CapsAndClampsTheConfidence |
+| PX-167 | Unit | Search text | "Tab. Glucophage" + "500mg" | Form word left out of the search text and kept as a hint | P2 | Passing | MatchRulesTests.Query_KeepsTheFormWordApart |
+| PX-168 | Unit | Spelling matcher choice | Several candidates with equal and different scores | Best name, then same strength, then closer brand | P1 | Passing | MatchRulesTests.ScoreMatcher_TakesTheBestName_ThenTheSameStrength_ThenTheCloserBrand |
+| PX-169 | Unit | Nothing similar enough | No candidates, or score under 0.2 | No match | P1 | Passing | MatchRulesTests.ScoreMatcher_NoCandidateOrOnlyWeakOnes_GivesNoMatch |
+| PX-170 | Unit | Which matcher is used | With/without key, fake reader on/off | Gemini only with a key and a real reader | P1 | Passing | MatchRulesTests.Setup_UsesGeminiOnlyWithAKeyAndARealReader |
+| PX-171 | Unit | Gemini matcher request | Stub handler | One call, short keys, all fields required, key only in the header | P1 | Passing | GeminiMedicineMatcherTests.Choose_SendsOneRequest_WithShortKeys_RequiredFields_AndKeyOnlyInTheHeader |
+| PX-172 | Unit | Gemini matcher answer | Valid answer with confidence 7 | Keys mapped to ids, confidence clamped, tokens counted | P1 | Passing | GeminiMedicineMatcherTests.Choose_ValidAnswer_MapsKeysBack_ClampsConfidence_AndCountsTokens |
+| PX-173 | Safety | Foreign or invented key | Key of another item, unknown key, null | No match | P1 | Passing | GeminiMedicineMatcherTests.Choose_ForeignOrMissingKey_IsNoMatch |
+| PX-174 | Unit | Model setting | `Gemini:MatchModel` set | That model is called | P2 | Passing | GeminiMedicineMatcherTests.Choose_UsesTheMatchModelWhenSet |
+| PX-175 | Unit | Gemini matcher errors | 429, 500, bad JSON, cut answer, network error | Typed error without key or content | P1 | Passing | GeminiMedicineMatcherTests.Choose_Failure_IsWrapped_WithoutKeyOrContent |
+| PX-176 | Integration | Retrieval | Two misspelled names | One embedding call (query task type); union of vector and spelling hits | P1 | Passing | MatchingIntegrationTests.Retrieve_OneEmbeddingCallForAllItems_UnionOfVectorAndSpelling |
+| PX-177 | Integration | No generator, or embedding fails | Same query three ways | Spelling search alone | P1 | Passing | MatchingIntegrationTests.Retrieve_WithoutGeneratorOrWhenItFails_UsesSpellingOnly |
+| PX-178 | Integration | Model id filter | Rows embedded by another model | Vector search ignores them | P1 | Passing | MatchingIntegrationTests.Retrieve_VectorSearchUsesOnlyRowsOfTheSameModel |
+| PX-179 | Integration | Upload shows matches | Misspelled, wrong strength, unknown name | Match, mismatch at most 0.5 and low, null; read text unchanged; GET the same | P1 | Passing | MatchingIntegrationTests.Upload_ShowsMatches_AndGetReturnsTheSame_WithoutChangingWhatWasRead |
+| PX-180 | Integration | Threshold setting | `Prescriptions:LowConfidenceThreshold` 1 | `lowConfidence` true | P2 | Passing | MatchingIntegrationTests.Upload_LowConfidenceThresholdIsASetting |
+| PX-181 | Integration | AI matcher run and foreign id | Stub matcher returns an id that is no candidate | Run row with tokens; that item unmatched | P1 | Passing | MatchingIntegrationTests.Upload_AiMatcher_WritesARun_AndAnIdThatIsNotACandidateIsDropped |
+| PX-182 | Integration | AI matcher fails | Stub matcher throws | Ready; spelling match used; run row has the error type | P1 | Passing | MatchingIntegrationTests.Upload_AiMatcherFails_StaysReady_FallsBackToSpelling_AndRecordsTheError |
+| PX-183 | Integration | Matching breaks | Catalog column renamed | Ready, items unmatched, no content in logs | P1 | Passing | MatchingIntegrationTests.Upload_MatchingBreaks_StaysReady_ItemsUnmatched_AndNoContentInLogs |
+| PX-184 | Safety | Logs with failures | Embedding and matcher fail | No medicine name in any log line | P1 | Passing | MatchingIntegrationTests.Upload_EmbeddingAndMatcherFail_NoContentInLogs |
+| PX-185 | Evaluation | Labelled misspelled names (synthetic); retriever and spelling matcher only, brand only | 22 names, fake embeddings | At least 22 of 22 correct brands (measured) | P2 | Passing | MatchingIntegrationTests.Evaluation_LabelledNames_TopOneBrandAccuracy |
+| PX-186 | Unit | Commas and very long numbers | "0,125 mg", "50,000 IU", 29 digits | Decimal comma and thousands comma read correctly; no overflow | P1 | Passing | MatchRulesTests.Strength_CommasAndVeryLongNumbers |
+| PX-187 | Unit | Strength inside the name | "glucophage 850", "mixtard 30" | Found, except a number that is part of the brand | P1 | Passing | MatchRulesTests.Strength_InsideTheName_IsFound |
+| PX-188 | Safety | No strength read, several exist | Confidence 1 | strengthUnverified, at most 0.5, low at any threshold | P1 | Passing | MatchRulesTests.Safety_NoStrengthRead_AndSeveralStrengths_IsNeverConfident |
+| PX-189 | Safety | Written form against catalog form | Syp against Tablet and others | formMismatch and at most 0.5 on conflict | P1 | Passing | MatchRulesTests.Safety_WrittenFormAgainstCatalogForm |
+| PX-190 | Safety | Name looks little alike | Score 0.29 and 0.3 | Below 0.3 capped at 0.5 | P1 | Passing | MatchRulesTests.Safety_LowNameSimilarity_CapsTheConfidence |
+| PX-191 | Unit | Spelling matcher and form | Tablet and syrup with equal names, "Syp" written | Syrup chosen | P2 | Passing | MatchRulesTests.ScoreMatcher_PrefersTheWrittenForm |
+| PX-192 | Unit | Bad threshold setting | 1.5, -0.1, NaN, "0,7", text | Start fails with a clear message | P1 | Passing | MatchRulesTests.Setup_BadThreshold_FailsAtStartWithAClearError |
+| PX-193 | Integration | Flags after an upload | "Metformin", "Tab. Paracetamol", "Syp Glucophage", "Glucophage 850" | Unverified, unverified, form mismatch, 850 mg match with the name unchanged | P1 | Passing | MatchingIntegrationTests.Upload_FlagsNoStrength_WrongForm_AndStrengthInsideTheName |
+| PX-194 | Safety | AI is sure about an unlike name | Stub matcher, confidence 1 | At most 0.5, low | P1 | Passing | MatchingIntegrationTests.Upload_AiSureAboutAnUnlikeName_IsCapped |
+| PX-195 | Integration | Slow matcher | Matcher never answers, short budget | Ready, spelling match, run row MatcherTimeout | P1 | Passing | MatchingIntegrationTests.Upload_SlowMatcher_EndsAtTheTimeBudget_AndFallsBackToSpelling |
+| PX-196 | Integration | Caller disconnects while matching | Cancel the request during a slow matcher | Items still matched, run row written | P1 | Passing | MatchingIntegrationTests.Upload_CallerDisconnectsWhileMatching_TheDraftIsStillMatched |
+| PX-197 | Integration | Hanging embedding | Generator never answers, short budget | Spelling search, match shown | P1 | Passing | MatchingIntegrationTests.Upload_HangingEmbedding_EndsAtTheTimeBudget_AndUsesSpelling |
+| PX-198 | Evaluation | Unknown and lookalike names (synthetic) | 10 names not in the catalog | 10 of 10 have no match or low confidence (measured) | P2 | Passing | MatchingIntegrationTests.Evaluation_UnknownNames_AreNotPresentedConfidently |
 
 ### 3.7 Safety
 

@@ -91,7 +91,8 @@ Built so far:
 - **Catalog and embeddings (PR #32):** 194 medicines in a CSV (drafted from general knowledge, **not medically reviewed; say so**), strict loader, idempotent `--seed-catalog`, a fake generator (letter trigrams, for tests) and a Gemini generator (REST, key in a header only, never in logs). `embedding_model` column so changing the generator re-embeds automatically.
 - **Manually verified with the real Gemini:** 768-dimension embeddings, and a drawn test prescription was read correctly. **Not verified:** real handwritten Pakistani prescriptions.
 
-How RAG will work (P4, planned): top 5 candidates by vector search plus trigram search; a second model call may choose **only among those candidates** and gives a confidence; an id outside the candidates is rejected; low confidence is highlighted. Why RAG at all: a vision model alone invents or misreads brand names; the catalog constrains it.
+- **Catalog matching, the RAG part (P4):** after the reader, each name + strength is searched in the catalog two ways, top 5 by embedding distance (`<=>`, only rows of the same embedding model) and top 5 by `pg_trgm` similarity; one embedding call per prescription. Then one Gemini call may choose **only among those candidates** (short keys c1, c2; a key of another item is rejected), or a spelling-only `ScoreMatcher` chooses (no key, fake reader, or Gemini failed). Safety rules live in `Domain/`: the read text is never changed, a different strength (`strengthMismatch`), no strength when several exist (`strengthUnverified`), a different dosage form (`formMismatch`) or an unlike name caps confidence at 0.5; flagged or under 0.7 is `lowConfidence`; matching has a 30 s budget of its own, a matching failure never fails the upload. Why RAG at all: a vision model alone invents or misreads brand names; the catalog constrains it.
+- **Evaluation, say it exactly:** 22 made-up misspellings, fake embeddings and the spelling matcher: 22/22 brands (brand only; only 2 of the 22 score 0.7 or more). 10 unknown lookalike names: none shown confidently. This proves the pipeline, **not** real accuracy (easy synthetic set, no handwriting, Gemini not measured).
 
 Answers to expect:
 - *Why pgvector inside Postgres, not a vector database?* ~200 rows; one fewer system; transactions and backups for free.
@@ -101,7 +102,7 @@ Answers to expect:
 
 ## 9. Testing (know your numbers)
 
-- Counts (last verified): Reminder 406, Care 373, Prescription 92, dashboard 41 (Vitest), plus one Playwright click-through. Every test has an ID in `docs/testing/test-plan.md` (CA-, RM-, WEB-, PX-). The test report maps **safety rules to test IDs**.
+- Counts (last verified): Reminder 406, Care 373, Prescription 263, dashboard 41 (Vitest), plus one Playwright click-through. Every test has an ID in `docs/testing/test-plan.md` (CA-, RM-, WEB-, PX-). The test report maps **safety rules to test IDs**.
 - Layers: pure unit tests on `Domain/`; API tests with `WebApplicationFactory`; **integration tests with Testcontainers** (real PostgreSQL, the pgvector image for Prescription); Vitest + Testing Library; Playwright in a real browser against the whole stack.
 - Techniques: a fixed `TimeProvider` (no real clock), fake WhatsApp/Gemini, tests that prove "the database decides" with parallel calls (two claims, one winner).
 - **Honest points:** a few tests were flaky once (Docker connection) and are documented; the e2e step for patient edit was written but first run later, and it found the CORS bug; CI does not run e2e.
@@ -137,7 +138,7 @@ Built in more than 30 small pull requests, one task per branch. For each task: a
 
 ## 12. Honest limits (say them before they are asked)
 
-No Redis or advisory lock (single instance only); no rate limiting; outbox and `processed_events` never cleaned; STOP is English only and has no restart path; a reply after Missed is not linked to that dose; a dose whose first reminder never went out stays Pending; Care alert retry gives up after 5 attempts; voice notes are stored and ignored; no gateway; Prescription upload, matching and screen are not finished; the catalog is not medically reviewed; Gemini accuracy on real handwriting is untested; real Meta was verified by one manual run; deployment is done by the owner. Naming these shows judgement.
+No Redis or advisory lock (single instance only); no rate limiting; outbox and `processed_events` never cleaned; STOP is English only and has no restart path; a reply after Missed is not linked to that dose; a dose whose first reminder never went out stays Pending; Care alert retry gives up after 5 attempts; voice notes are stored and ignored; no gateway; Prescription confirm step and dashboard screen are not built (matching is built, its real accuracy is unmeasured); the catalog is not medically reviewed; Gemini accuracy on real handwriting is untested; real Meta was verified by one manual run; deployment is done by the owner. Naming these shows judgement.
 
 ## 13. Where to look in the code (open these before the interview)
 

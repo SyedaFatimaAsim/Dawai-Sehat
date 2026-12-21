@@ -35,7 +35,7 @@ public sealed class GeminiPrescriptionReader : IPrescriptionReader
     // The rules are in the system instruction, the photo is the user's part. Text inside the photo is data, not an order.
     internal const string Instruction =
         "You read photographs of medical prescriptions. Extract every medicine line you can see. " +
-        "name: the medicine name only, without a leading form word such as Tab, Cap, Syp or Inj. " +
+        "name: the medicine name, keeping a leading form word such as Tab, Cap, Syp, Inj or Drops when it is written. " +
         "strength: for example 500mg. " +
         "dose: the amount or pattern exactly as written, for example 1+0+1 (morning+noon+night) or 1 tablet. " +
         "timesPerDay: a whole number; for a pattern like 1+0+1 count the non-zero parts. " +

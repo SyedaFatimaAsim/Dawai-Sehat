@@ -36,6 +36,12 @@ public class PrescriptionItem
     public string? FoodInstruction { get; set; }
     public Guid? MatchedMedicineId { get; set; }
     public double? Confidence { get; set; }
+    /// <summary>True when the strength read from the photo differs from the matched catalog strength.</summary>
+    public bool StrengthMismatch { get; set; }
+    /// <summary>True when no strength was read and the medicine exists in more than one.</summary>
+    public bool StrengthUnverified { get; set; }
+    /// <summary>True when the written form word (Tab, Syp, ...) differs from the matched catalog form.</summary>
+    public bool FormMismatch { get; set; }
     public PrescriptionItemStatus Status { get; set; }
 }
 

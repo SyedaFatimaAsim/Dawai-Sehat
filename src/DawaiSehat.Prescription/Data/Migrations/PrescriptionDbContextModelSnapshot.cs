@@ -224,6 +224,10 @@ namespace DawaiSehat.Prescription.Data.Migrations
                         .HasColumnType("character varying(20)")
                         .HasColumnName("food_instruction");
 
+                    b.Property<bool>("FormMismatch")
+                        .HasColumnType("boolean")
+                        .HasColumnName("form_mismatch");
+
                     b.Property<Guid?>("MatchedMedicineId")
                         .HasColumnType("uuid")
                         .HasColumnName("matched_medicine_id");
@@ -246,6 +250,14 @@ namespace DawaiSehat.Prescription.Data.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)")
                         .HasColumnName("strength");
+
+                    b.Property<bool>("StrengthMismatch")
+                        .HasColumnType("boolean")
+                        .HasColumnName("strength_mismatch");
+
+                    b.Property<bool>("StrengthUnverified")
+                        .HasColumnType("boolean")
+                        .HasColumnName("strength_unverified");
 
                     b.Property<string>("Times")
                         .HasMaxLength(100)

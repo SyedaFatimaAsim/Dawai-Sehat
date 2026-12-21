@@ -6,9 +6,9 @@ Date of the runs: 12 Dec 2026 (end to end); the .NET counts in section 4 are fro
 
 Tested: the Reminder service (WhatsApp send, webhook, reply parsing, scheduler, follow-up, Missed, outbox), the Care service (login, patients, medicines, outbox, alerts, today view), the Kafka consumers on both sides, health endpoints, the React dashboard, and one end-to-end click-through of the whole reminder loop.
 
-The Prescription service has a database with the `vector` extension, token check, health, CORS, photo upload with reading (fake reader; the Gemini reader only against a fake HTTP handler, never the real service) and its list, get, image and delete endpoints, plus the medicine catalog data and its embeddings plumbing (CSV reader, seed, fake and Gemini embedding generators; Gemini only against a fake HTTP handler, never the real service) and only that is tested (PX-01 to PX-163; PX-45 to PX-49 are unused numbers).
+The Prescription service has a database with the `vector` extension, token check, health, CORS, photo upload with reading (fake reader; the Gemini reader only against a fake HTTP handler, never the real service) and its list, get, image and delete endpoints, plus the medicine catalog data and its embeddings plumbing (CSV reader, seed, fake and Gemini embedding generators; Gemini only against a fake HTTP handler, never the real service) and only that is tested (PX-01 to PX-198; PX-45 to PX-49 are unused numbers). Matching of read medicines against the catalog (retrieval, matcher, safety rules) is tested with fake embeddings and a fake HTTP handler for Gemini (PX-164 to PX-198).
 
-Not built, so not tested: matching of prescription items against the catalog (RAG), a dashboard screen for prescriptions, the real Gemini vision call (not run in CI), Gateway, Redis lock, voice notes. Their rows in the plan (RX-*, DS-09, WH-09, SF-02 to SF-06 and others) have the status Planned.
+Not built, so not tested: a confirm step, a dashboard screen for prescriptions, the real Gemini vision call (not run in CI), Gateway, Redis lock, voice notes. Their rows in the plan (RX-*, DS-09, WH-09, SF-02 to SF-06 and others) have the status Planned.
 
 ## 2. Environment
 
@@ -38,7 +38,7 @@ cd web && npm run e2e                             # end-to-end test, needs the s
 |---|---|---|---|---|
 | Reminder (`tests/DawaiSehat.Reminder.Tests`) | 406 | 406 | 0 | `dotnet test`, 15 Dec 2026 |
 | Care (`tests/DawaiSehat.Care.Tests`) | 373 | 373 | 0 | `dotnet test`, 15 Dec 2026 |
-| Prescription (`tests/DawaiSehat.Prescription.Tests`) | 170 (106 fast, 64 Integration) | 170 | 0 | `dotnet test`, 19 Dec 2026 |
+| Prescription (`tests/DawaiSehat.Prescription.Tests`) | 263 (183 fast, 80 Integration) | 263 | 0 | `dotnet test`, 21 Dec 2026 |
 | Dashboard unit tests (`web/`) | 41 | 41 | 0 | `npm test`, 15 Dec 2026 (7 files) |
 | End to end (Playwright) | 7 plan rows (E2E-01, 02, 04, 05, 06, 07 in one spec, plus E2E-08 by script) | all passing | 0 | Run of 12 Dec 2026, about 4.7 minutes. Taken from the test plan; **not re-run for this report** |
 
@@ -63,6 +63,8 @@ The rules are from section 8 of `docs/architecture.md`. Only tests that exist ar
 | Login security | CA-02, CA-15, CA-16 (no user enumeration), CA-18 (lockout), CA-19, CA-22, CA-24 (algorithm and audience), CA-35 | No rate limiting per IP |
 | Webhook is authentic | SG-01 to SG-07, WH-05, WH-12, WH-13 (fails closed without secret), WH-16, WH-18, WA-06 | None |
 | No private data in logs | WA-14 to WA-16, WA-18, WA-19, RM-11, RM-15, RM-29, RM-46, RM-55, RM-60, CA-61, CA-67, CA-70 | The plan's SF-04 (mask numbers like `+92300*****01`) is Planned: the code does not mask, it never logs numbers at all |
+| A catalog match is a suggestion; read text is never changed; a different strength is flagged and capped at 0.5 | PX-164 to PX-166, PX-179, PX-186 to PX-194 | The caregiver screen and confirm step do not exist yet |
+| The AI may only choose among retrieved catalog rows | PX-173, PX-181 | Prompt injection on a real photo (SF-03) Planned |
 | Message text is data, not an instruction | RP-10 (instruction-like text gives UNKNOWN) | SF-02 and SF-03 (E2E and prescription) Planned |
 | Duplicate deliveries do nothing twice | WH-08, WH-15, DB-04, RM-03, RM-16, RM-34, RM-35, RM-50, RM-73, CA-66, CA-123 | None |
 | Outbox: change and event together | CA-31, CA-55, CA-57, CA-63, RM-57 to RM-61 | Kafka itself is faked in these tests |
@@ -91,7 +93,7 @@ Both open cases touch Docker and timing, so a machine under load is the first su
 - **Security scanning.** No penetration test, dependency scan or static analysis tool beyond the code reviews done for each pull request.
 - **Browsers other than Chromium** and real phones for the dashboard (the layout was checked at 390x844 in Chromium).
 - **Deployed environment.** Nothing was tested in the cloud. Deployment is done by the owner.
-- **AI evaluation sets** (`tests/eval/`) do not exist, because there is no AI feature yet.
+- **Real AI quality.** Two small evaluations on SYNTHETIC names made up by Claude. PX-185 covers the retriever (fake letter-trigram embeddings) and the spelling-only matcher ONLY, and checks the brand only, not strength, form or confidence: 22 of 22 correct brands, on an easy set (mostly one or two wrong letters). Only 2 of those 22 correct matches score 0.7 or higher, so without Gemini nearly every match is shown as low confidence. PX-198 (10 names that are not in the catalog, several lookalikes, through the upload with safety rules): 10 of 10 not presented confidently (2 no match, 8 low confidence). Read it with the previous number: that is mostly because the spelling matcher is rarely confident, not because it recognises unknown names. None of this measures the Gemini matcher, real Gemini embeddings, real handwriting or real accuracy. The `tests/eval/` sets of the plan do not exist.
 
 ## 8. Defects found by review and end-to-end runs, and fixed
 

@@ -75,7 +75,7 @@ $login = Invoke-RestMethod -Method Post -Uri http://localhost:5070/auth/login -C
 curl.exe -s -X POST http://localhost:5071/prescriptions -H "Authorization: Bearer $($login.accessToken)" -F "file=@photo.jpg;type=image/jpeg"
 ```
 
-The answer is 201 with `status` `Ready` and the items (Metformin, Amlodipine, Panadol). Then `GET /prescriptions`, `GET /prescriptions/{id}`, `GET /prescriptions/{id}/image` and `DELETE /prescriptions/{id}` work with the same token. Matching against the catalog and a dashboard screen do not exist yet. More than 20 uploads per day (`Prescriptions:DailyUploadLimit`) give 429.
+The answer is 201 with `status` `Ready` and the items (Metformin, Amlodipine, Panadol). Then `GET /prescriptions`, `GET /prescriptions/{id}`, `GET /prescriptions/{id}/image` and `DELETE /prescriptions/{id}` work with the same token. Each item has a `match` (catalog brand, generic, strength, form, `confidence`, `lowConfidence`, `strengthMismatch`, `strengthUnverified`, `formMismatch`) or `null`. Matches appear only after the catalog is seeded (next section). With the fake reader the spelling-only matcher is used, even when a Gemini key is set; with a key the search also embeds the names with Gemini, so for a fully offline try also set `$env:Embeddings__UseFake = "true"` for both the seed and the service. A confirm step and a dashboard screen do not exist yet. More than 20 uploads per day (`Prescriptions:DailyUploadLimit`) give 429.
 
 ### Load the medicine catalog (Prescription)
 
@@ -86,6 +86,8 @@ dotnet run --project src/DawaiSehat.Prescription -- --seed-catalog
 ```
 
 It reads `src/DawaiSehat.Prescription/Data/Catalog/medicines.csv`, saves the rows and exits. It is safe to run again (no duplicates). Run only one seeder at a time. Rows are embedded again when the embedding model changes (for example fake first, Gemini later), so switching is just: set the key and run the seed again. Do not combine it with `--migrate`; the fake generator is refused in Production. The connection string must be set (`dotnet user-secrets set "ConnectionStrings:prescription-db" "<connection string>" --project src/DawaiSehat.Prescription`), and the three Jwt secrets from step 2, because the service validates them at start.
+
+On a free Gemini key the first seed can stop half way with `status 429` or a timeout (seen on 21 Dec 2026: 100 of 194 rows embedded). Wait a few minutes and run the same command again: it only embeds the rows that are still missing.
 
 Embeddings need a Gemini key: `dotnet user-secrets set "Gemini:ApiKey" "<your key>" --project src/DawaiSehat.Prescription`. **Without a key the seed still works and logs "embeddings skipped (no Gemini key)"**; the embedding column stays empty and you can run the seed again later. To try the whole path without a key, run with the fake generator, switched on with an **environment variable** (PowerShell: `$env:Embeddings__UseFake = "true"`, then the same `dotnet run ... -- --seed-catalog`; spelling-based vectors, for development only). Tested by hand on 17 Dec 2026: 194 rows, 194 embeddings. Do not pass it as a command-line option (`--Embeddings:UseFake=true`): in this setup command-line options were not read by the service, so no generator was registered and the embeddings were skipped. The catalog is a draft, not medically reviewed (see `Data/Catalog/README.md`).
 

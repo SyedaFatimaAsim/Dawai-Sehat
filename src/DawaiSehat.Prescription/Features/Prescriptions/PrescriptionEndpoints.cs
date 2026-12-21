@@ -2,6 +2,7 @@ using System.Diagnostics;
 using DawaiSehat.Prescription.Data;
 using DawaiSehat.Prescription.Domain;
 using DawaiSehat.Prescription.Features.Extraction;
+using DawaiSehat.Prescription.Features.Matching;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -14,7 +15,13 @@ public record PrescriptionSummary(Guid Id, string Status, DateTime CreatedAt, Da
 public record ApiError(string Error);
 
 public record PrescriptionItemDto(
-    Guid Id, int Position, string Name, string? Strength, string? Dose, int? TimesPerDay, string? Duration, string? FoodInstruction, string Status);
+    Guid Id, int Position, string Name, string? Strength, string? Dose, int? TimesPerDay, string? Duration, string? FoodInstruction, string Status,
+    MedicineMatchDto? Match);
+
+/// <summary>The suggested catalog entry. It never replaces what was read: the caregiver decides.</summary>
+public record MedicineMatchDto(
+    Guid MedicineId, string BrandName, string GenericName, string Strength, string Form, double Confidence, bool LowConfidence, bool StrengthMismatch,
+    bool StrengthUnverified, bool FormMismatch);
 
 public record PrescriptionDetail(
     Guid Id, string Status, DateTime CreatedAt, DateTime? ConfirmedAt, string? FailureReason, string ContentType, int SizeBytes,
@@ -57,7 +64,7 @@ public static class PrescriptionEndpoints
     /// </summary>
     private static async Task<IResult> Upload(
         HttpContext http, PrescriptionDbContext db, IConfiguration config, TimeProvider time, ILoggerFactory loggers,
-        [FromServices] IPrescriptionReader? reader, CancellationToken ct) // [FromServices]: without it an unregistered interface would be read from the body
+        [FromServices] IPrescriptionReader? reader, ItemMatcher matcher, CancellationToken ct) // [FromServices]: without it an unregistered interface would be read from the body
     {
         if (CurrentCaregiver.Id(http.User) is not { } caregiverId) return Results.Unauthorized();
         if (reader is null) return Error(StatusCodes.Status503ServiceUnavailable, "Prescription reading is not configured.");
@@ -89,7 +96,7 @@ public static class PrescriptionEndpoints
         if (!await TrySaveNewDraftAsync(db, draft, caregiverId, day, limit, ct)) return TooManyUploads(http, now);
 
         var logger = loggers.CreateLogger("DawaiSehat.Prescription.Upload");
-        var (result, errorType, durationMs) = await RunReaderAsync(reader, draft, ct);
+        var (result, errorType, statusCode, durationMs) = await RunReaderAsync(reader, draft, ct);
 
         // CancellationToken.None: even if the caller disconnected, the outcome (Ready or Failed) must be saved.
         var items = result is null ? [] : ExtractedMedicineCleaner.Clean(result.Items);
@@ -107,10 +114,13 @@ public static class PrescriptionEndpoints
         });
         await db.SaveChangesAsync(CancellationToken.None);
 
-        // Ids, sizes, counts and the error type only.
-        logger.LogInformation("Prescription {PrescriptionId} uploaded: {SizeBytes} bytes, status {Status}, {ItemCount} items, {DurationMs} ms, error {ErrorType}",
-            draft.Id, draft.SizeBytes, draft.Status, draft.Items.Count, durationMs, draft.FailureReason ?? "none");
-        return Results.Created($"/prescriptions/{draft.Id}", ToDetail(draft));
+        // After the save on purpose: whatever happens while matching, the read medicines are already stored.
+        await matcher.MatchAsync(draft); // no request token: matching has its own time budget
+
+        // Ids, sizes, counts, the error type and the HTTP status number only.
+        logger.LogInformation("Prescription {PrescriptionId} uploaded: {SizeBytes} bytes, status {Status}, {ItemCount} items, {DurationMs} ms, error {ErrorType}, reader status {StatusCode}",
+            draft.Id, draft.SizeBytes, draft.Status, draft.Items.Count, durationMs, draft.FailureReason ?? "none", statusCode);
+        return Results.Created($"/prescriptions/{draft.Id}", await ToDetailAsync(draft, db, config, CancellationToken.None));
     }
 
     /// <summary>
@@ -143,26 +153,26 @@ public static class PrescriptionEndpoints
         return Error(StatusCodes.Status429TooManyRequests, "Daily upload limit reached. Try again tomorrow.");
     }
 
-    private static async Task<(ReaderResult? Result, string? ErrorType, int DurationMs)> RunReaderAsync(
+    private static async Task<(ReaderResult? Result, string? ErrorType, int? StatusCode, int DurationMs)> RunReaderAsync(
         IPrescriptionReader reader, PrescriptionDraft draft, CancellationToken ct)
     {
         var stopwatch = Stopwatch.StartNew();
         try
         {
             var result = await reader.ReadAsync(draft.Image, draft.ContentType, ct);
-            return (result, null, (int)stopwatch.ElapsedMilliseconds);
+            return (result, null, null, (int)stopwatch.ElapsedMilliseconds);
         }
         catch (PrescriptionReaderException ex)
         {
-            return (null, ex.ErrorType, (int)stopwatch.ElapsedMilliseconds);
+            return (null, ex.ErrorType, ex.StatusCode, (int)stopwatch.ElapsedMilliseconds);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            return (null, "Cancelled", (int)stopwatch.ElapsedMilliseconds);
+            return (null, "Cancelled", null, (int)stopwatch.ElapsedMilliseconds);
         }
         catch (Exception)
         {
-            return (null, "ReaderError", (int)stopwatch.ElapsedMilliseconds); // the exception text is not stored: it could hold content
+            return (null, "ReaderError", null, (int)stopwatch.ElapsedMilliseconds); // the exception text is not stored: it could hold content
         }
     }
 
@@ -230,13 +240,13 @@ public static class PrescriptionEndpoints
         return (new ValidatedImage(bytes, contentType), null);
     }
 
-    private static async Task<IResult> GetOne(Guid id, HttpContext http, PrescriptionDbContext db, CancellationToken ct)
+    private static async Task<IResult> GetOne(Guid id, HttpContext http, PrescriptionDbContext db, IConfiguration config, CancellationToken ct)
     {
         if (CurrentCaregiver.Id(http.User) is not { } caregiverId) return Results.Unauthorized();
 
         var draft = await db.Prescriptions.AsNoTracking().Include(p => p.Items)
             .FirstOrDefaultAsync(p => p.Id == id && p.CaregiverId == caregiverId, ct);
-        return draft is null ? Results.NotFound() : Results.Ok(ToDetail(draft)); // foreign and missing look the same
+        return draft is null ? Results.NotFound() : Results.Ok(await ToDetailAsync(draft, db, config, ct)); // foreign and missing look the same
     }
 
     private static async Task<IResult> GetImage(Guid id, HttpContext http, PrescriptionDbContext db, CancellationToken ct)
@@ -264,11 +274,28 @@ public static class PrescriptionEndpoints
         return deleted == 0 ? Results.NotFound() : Results.NoContent();
     }
 
-    private static PrescriptionDetail ToDetail(PrescriptionDraft p) => new(
-        p.Id, p.Status.ToString(), p.CreatedAt, p.ConfirmedAt, p.FailureReason, p.ContentType, p.SizeBytes,
-        p.Items.OrderBy(i => i.Position).Select(i => new PrescriptionItemDto(
-            i.Id, i.Position, i.ExtractedName, i.Strength, i.Dose, int.TryParse(i.Times, out var times) ? times : null,
-            i.Duration, i.FoodInstruction, i.Status.ToString())).ToList());
+    // The matched catalog rows are read in one query.
+    private static async Task<PrescriptionDetail> ToDetailAsync(PrescriptionDraft p, PrescriptionDbContext db, IConfiguration config, CancellationToken ct)
+    {
+        var ids = p.Items.Where(i => i.MatchedMedicineId != null).Select(i => i.MatchedMedicineId!.Value).Distinct().ToList();
+        var catalog = ids.Count == 0 ? [] : await db.MedicineCatalog.AsNoTracking().Where(m => ids.Contains(m.Id)).ToDictionaryAsync(m => m.Id, ct);
+        var threshold = config.GetValue("Prescriptions:LowConfidenceThreshold", MatchSafety.DefaultLowConfidenceThreshold);
+
+        return new PrescriptionDetail(
+            p.Id, p.Status.ToString(), p.CreatedAt, p.ConfirmedAt, p.FailureReason, p.ContentType, p.SizeBytes,
+            p.Items.OrderBy(i => i.Position).Select(i => new PrescriptionItemDto(
+                i.Id, i.Position, i.ExtractedName, i.Strength, i.Dose, int.TryParse(i.Times, out var times) ? times : null,
+                i.Duration, i.FoodInstruction, i.Status.ToString(), ToMatch(i, catalog, threshold))).ToList());
+    }
+
+    private static MedicineMatchDto? ToMatch(PrescriptionItem item, Dictionary<Guid, MedicineCatalogItem> catalog, double threshold)
+    {
+        if (item.MatchedMedicineId is not { } id || !catalog.TryGetValue(id, out var medicine)) return null;
+        var safe = new SafeMatch(item.Confidence ?? 0, item.StrengthMismatch, item.StrengthUnverified, item.FormMismatch);
+        return new MedicineMatchDto(
+            medicine.Id, medicine.BrandName, medicine.GenericName, medicine.Strength, medicine.Form,
+            safe.Confidence, MatchSafety.IsLowConfidence(safe, threshold), safe.StrengthMismatch, safe.StrengthUnverified, safe.FormMismatch);
+    }
 
     private static IResult Error(int status, string message) => Results.Json(new ApiError(message), statusCode: status);
 }
