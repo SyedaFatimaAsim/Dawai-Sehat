@@ -94,3 +94,55 @@ export interface UpdatePatient {
   language: "ur" | "en";
   timeZone?: string;
 }
+
+// ---------- Prescription service (see src/DawaiSehat.Prescription/Features/Prescriptions) ----------
+
+export type PrescriptionStatus = "Draft" | "Ready" | "Confirmed" | "Failed";
+
+// "Accepted" is not used by the dashboard, but the server may still hold it; it counts as undecided, like Pending.
+export type PrescriptionItemStatus = "Pending" | "Accepted" | "Rejected" | "Added";
+
+export interface PrescriptionSummary {
+  id: string;
+  status: PrescriptionStatus;
+  createdAt: string;
+  confirmedAt: string | null;
+}
+
+/** The catalog entry the service suggests. It never replaces what was read. */
+export interface MedicineMatch {
+  medicineId: string;
+  brandName: string;
+  genericName: string;
+  strength: string;
+  form: string;
+  confidence: number;
+  lowConfidence: boolean;
+  strengthMismatch: boolean;
+  strengthUnverified: boolean;
+  formMismatch: boolean;
+}
+
+export interface PrescriptionItem {
+  id: string;
+  position: number;
+  name: string;
+  strength: string | null;
+  dose: string | null; // as written on the prescription, for example "1+0+1"
+  timesPerDay: number | null;
+  duration: string | null;
+  foodInstruction: string | null; // "before food" or "after food"
+  status: PrescriptionItemStatus;
+  match: MedicineMatch | null;
+}
+
+export interface PrescriptionDetail {
+  id: string;
+  status: PrescriptionStatus;
+  createdAt: string;
+  confirmedAt: string | null;
+  failureReason: string | null;
+  contentType: string;
+  sizeBytes: number;
+  items: PrescriptionItem[];
+}

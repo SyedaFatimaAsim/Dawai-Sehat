@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
@@ -54,6 +54,19 @@ describe("App", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Ammi Test" }));
     expect(await screen.findByRole("heading", { name: "Ammi Test" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Patients" })).toHaveAttribute("aria-current", "page");
+  });
+
+  // WEB-61
+  it("has a Prescriptions item between Patients and Alerts that opens the screen", async () => {
+    vi.spyOn(api, "listPrescriptions").mockResolvedValue([]);
+    render(<App />);
+
+    const nav = await screen.findByRole("navigation", { name: "Main" });
+    const labels = within(nav).getAllByRole("button").map((button) => button.textContent);
+    expect(labels).toEqual(["Today", "Patients", "Prescriptions", "Alerts", "Log out"]);
+
+    await userEvent.click(screen.getByRole("button", { name: "Prescriptions" }));
+    expect(await screen.findByRole("heading", { name: "Prescriptions" })).toBeInTheDocument();
   });
 
   // WEB-30

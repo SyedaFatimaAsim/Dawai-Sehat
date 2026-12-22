@@ -4,7 +4,7 @@ What Fatima needs to deploy each service. Claude keeps this file current and nev
 Secret and variable **names only, never values**. In .NET, `WhatsApp:Token` is set as the environment
 variable `WhatsApp__Token` (double underscore). Locally use `dotnet user-secrets`.
 
-Status: Reminder and Care services, each with a production Dockerfile and health probes; the Prescription service skeleton (own database, token check, health) has them too. Nothing is deployed by Claude.
+Status: Reminder and Care services, each with a production Dockerfile and health probes; the Prescription service (own database, token check, photo upload and reading, catalog matching, confirm step, health) has them too, and the dashboard has a Prescriptions screen. Nothing is deployed by Claude.
 
 ## Reminder Service (`src/DawaiSehat.Reminder`)
 
@@ -158,8 +158,12 @@ A static React app (Vite). It has no server of its own: after the build you serv
 | Build variable | Secret? | Meaning |
 |---|---|---|
 | `VITE_CARE_API_URL` | no | Public address of the Care service, for example `https://care.example.test` (no trailing slash). It is read **at build time** and written into the JavaScript files, so set it when you run `npm run build`; changing it later needs a new build. **Required for a production build**: the app stops with an error if it is empty (the `http://localhost:5070` default is for `npm run dev` only). Never put a secret in a `VITE_` variable: everything with that prefix is public |
+| `VITE_PRESCRIPTION_API_URL` | no | Public address of the Prescription service (no trailing slash), also read **at build time**. **Optional**: if it is empty in a production build, the build does not fail, the "Prescriptions" menu item is simply hidden (so a dashboard deployed before this screen existed keeps working). Local default for `npm run dev`: `http://localhost:5071` |
 
 - The browser calls Care directly, so Care must allow the dashboard address: set `Cors__AllowedOrigins__0` on Care (see the Care table) to the address the dashboard is served from. Without it the browser blocks every call (login shows "Cannot reach the server").
+- The Prescriptions screen calls the Prescription service directly with the Care login token, so Prescription must allow the dashboard address too: set `Cors__AllowedOrigins__0` on **Prescription** (see the Prescription table) to the address the dashboard is served from, and give Prescription the same `Jwt__SigningKey`, `Jwt__Issuer` and `Jwt__Audience` as Care. Without the CORS setting the browser blocks the screen ("Cannot reach the server"). Reading photos needs `Gemini__ApiKey` on Prescription, otherwise an upload answers 503 (shown to the caregiver as "not switched on").
+- **Dose pattern:** a dose written as "a+b+c" (for example 1+0+1) is read as morning / afternoon / night and suggested as 08:00 / 14:00 / 20:00 for the non-zero parts (the dose quantity only if all non-zero parts are equal, above 0, at most 20 and a multiple of 0.25). It is only a suggestion, labelled "please check"; the caregiver edits it.
+- **Known limit:** Care and Prescription cannot share one transaction. Adding a medicine is two calls (Care, then the status in Prescription). The dashboard lists the patient's medicines again right before every add and blocks the same name with the same times, so a duplicate would need a very unlikely race (two browsers adding the same item in the same moment). If Care succeeds and the status call fails, the dashboard offers Retry for the status call only.
 - Use HTTPS for both addresses outside local work; the login token is sent in a header.
 - The login token is kept in memory and `sessionStorage` only (gone when the tab closes).
 - No Docker image, no Kafka and no Redis for the dashboard.
