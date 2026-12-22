@@ -59,7 +59,7 @@ flowchart LR
 - The services never read each other's database. They talk through Kafka events. Each service writes its events to an **outbox** table in the same database transaction as the change, and a background job publishes them.
 - Topics: `care.patients` (`PatientRegistered`) and `care.medications` (`MedicationScheduleChanged`) from Care to Reminder. `doses` (`DoseTaken`, `DoseMissed`, `PatientUnwell`) from Reminder to Care.
 - The dashboard talks to Care only.
-- **Prescription** (not in the diagram, no dashboard screen yet): own database `prescription_db` with the `vector` and `pg_trgm` extensions, checking of Care's login token, health endpoints, and **photo upload with reading**: `POST /prescriptions` takes a JPEG or PNG (up to 5 MB, content type and first bytes checked, 20 uploads per caregiver per UTC day, counted in a table so deleting does not give a place back), a reader returns the medicine lines (name, strength, dose, times per day, duration, before/after food) as a draft list, and `GET`, `GET /image` and `DELETE` work for the owner only. The reader is a fake (`PrescriptionReader:UseFake`, development only) or the Gemini vision model (`Gemini:ApiKey`); **the Gemini reader was tested only against a fake HTTP handler plus one manual call, not in CI against the real service**. Without a key an upload answers 503. **Each item is then matched to the medicine catalog (RAG):** candidates are retrieved by vector and spelling search, and Gemini (or, without a key or with the fake reader, a spelling-only matcher) picks one of them or none. The match is only a suggestion with a confidence; the read text is never changed, and a different strength, a missing strength when several exist, or a different dosage form is flagged. Accuracy on real prescriptions is unmeasured. **A confirm step and the dashboard screen are not built yet.** A starter catalog of 194 medicines (`medicines.csv`, drafted by Claude from general knowledge, NOT medically reviewed) can be loaded with `--seed-catalog`; embeddings need a Gemini key. It does not use Kafka.
+- **Prescription** (not in the diagram, no dashboard screen yet): own database `prescription_db` with the `vector` and `pg_trgm` extensions, checking of Care's login token, health endpoints, and **photo upload with reading**: `POST /prescriptions` takes a JPEG or PNG (up to 5 MB, content type and first bytes checked, 20 uploads per caregiver per UTC day, counted in a table so deleting does not give a place back), a reader returns the medicine lines (name, strength, dose, times per day, duration, before/after food) as a draft list, and `GET`, `GET /image` and `DELETE` work for the owner only. The reader is a fake (`PrescriptionReader:UseFake`, development only) or the Gemini vision model (`Gemini:ApiKey`); **the Gemini reader was tested only against a fake HTTP handler plus one manual call, not in CI against the real service**. Without a key an upload answers 503. **Each item is then matched to the medicine catalog (RAG):** candidates are retrieved by vector and spelling search, and Gemini (or, without a key or with the fake reader, a spelling-only matcher) picks one of them or none. The match is only a suggestion with a confidence; the read text is never changed, and a different strength, a missing strength when several exist, or a different dosage form is flagged. Accuracy on real prescriptions is unmeasured. **The confirm step records what the caregiver decided for each item (`POST /prescriptions/{id}/items/{itemId}/status` with Added, Rejected or Pending, then `POST /prescriptions/{id}/confirm`); it never edits what was read and creates no medicine: the dashboard is meant to add each medicine to Care itself. The dashboard screen is not built yet.** A starter catalog of 194 medicines (`medicines.csv`, drafted by Claude from general knowledge, NOT medically reviewed) can be loaded with `--seed-catalog`; embeddings need a Gemini key. It does not use Kafka.
 
 Full design and the reasons: [docs/architecture.md](docs/architecture.md) and [ADR 001](docs/decisions/001-microservices.md).
 
@@ -94,7 +94,7 @@ Full design and the reasons: [docs/architecture.md](docs/architecture.md) and [A
 src/
   DawaiSehat.Care/            caregivers, patients, medicines, alerts, today view
   DawaiSehat.Reminder/        scheduler, webhook, reply parsing, follow-up, outbox
-  DawaiSehat.Prescription/    upload and photo reading (fake or Gemini), medicine catalog CSV, seed command, embedding generators, catalog matching (RAG)
+  DawaiSehat.Prescription/    upload and photo reading (fake or Gemini), medicine catalog CSV, seed command, embedding generators, catalog matching (RAG), confirm step
   DawaiSehat.Contracts/       event records and topic names only
   DawaiSehat.ServiceDefaults/ shared setup (health, telemetry)
   DawaiSehat.AppHost/         .NET Aspire: local run of everything
@@ -128,7 +128,7 @@ In a second terminal: `cd web`, `npm ci`, `npm run dev`, then open http://localh
 - `dotnet test` runs all .NET tests. The integration tests start PostgreSQL in Docker, so Docker must be running. `dotnet test --filter "Category!=Integration"` runs only the fast ones.
 - `npm test` in `web/` runs the dashboard tests.
 - Results, how to run the end-to-end test, safety coverage and known gaps: [docs/testing/test-report.md](docs/testing/test-report.md).
-- Last verified counts: Reminder 406 and Care 373 (15 Dec 2026), Prescription 263 (21 Dec 2026), dashboard 41 (15 Dec 2026). All passing.
+- Last verified counts: Reminder 406 and Care 373 (15 Dec 2026), Prescription 291 (22 Dec 2026), dashboard 41 (15 Dec 2026). All passing.
 
 ## Demo video
 
@@ -148,7 +148,7 @@ A recorded click-through (about 8 to 10 minutes, no sound) is made by `npm run e
 
 Not built yet:
 
-- **The rest of Prescription:** the confirm step (nothing read from a photo becomes a medicine yet) and the dashboard screen. Photo upload, reading and catalog matching (RAG) exist; their accuracy on real prescriptions is unmeasured (see [ADR 002](docs/decisions/002-prescription-service.md)); medicines are still added by hand.
+- **The rest of Prescription:** the dashboard screen (nothing read from a photo becomes a medicine yet: the confirm step only records the caregiver's decisions). Photo upload, reading and catalog matching (RAG) exist; their accuracy on real prescriptions is unmeasured (see [ADR 002](docs/decisions/002-prescription-service.md)); medicines are still added by hand.
 - **Gateway (YARP).** The dashboard calls Care directly.
 - **Redis lock.** Run exactly one Reminder instance and one Care instance for now.
 - **Voice notes.** A voice message is stored and ignored.
