@@ -89,6 +89,27 @@ legend { font-weight: 600; padding: 0 var(--space-2); }
 .badge-archived { background: var(--color-neutral-bg); color: var(--color-neutral); }
 .badge-archived::before { content: "\25A3"; content: "\25A3" / ""; }
 
+/* Prescription and prescription item statuses (text + icon, like the dose badges). */
+.badge-ready, .badge-pending { background: var(--color-warning-bg); color: var(--color-warning); }
+.badge-ready::before, .badge-pending::before { content: "\25D4"; content: "\25D4" / ""; }
+.badge-confirmed { background: var(--color-success-bg); color: var(--color-success); }
+.badge-confirmed::before { content: "\2713"; content: "\2713" / ""; }
+.badge-failed, .badge-rejected { background: var(--color-danger-bg); color: var(--color-danger); }
+.badge-failed::before, .badge-rejected::before { content: "\2715"; content: "\2715" / ""; }
+.badge-draft { background: var(--color-neutral-bg); color: var(--color-neutral); }
+.badge-draft::before { content: "\25CB"; content: "\25CB" / ""; }
+
+/* ---------- prescriptions ---------- */
+.prescription-photo { margin: 0 0 var(--space-4); padding: var(--space-2); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-md); text-align: center; }
+.prescription-photo img { max-width: 100%; max-height: 22rem; object-fit: contain; }
+.patient-picker { margin: var(--space-3) 0; }
+.patient-picker label { margin-bottom: var(--space-2); }
+.item-card { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-md); box-shadow: var(--shadow-card); padding: var(--space-3) var(--space-4); margin: var(--space-3) 0; }
+.item-card h4 { margin: 0; font-size: var(--text-lg); }
+.plain-fieldset { border: none; padding: 0; margin: 0; min-width: 0; }
+.warning { background: var(--color-warning-bg); color: var(--color-warning); border-left: 4px solid var(--color-warning); border-radius: var(--radius-sm); padding: var(--space-2) var(--space-3); }
+.hint-box { background: var(--color-neutral-bg); color: var(--color-neutral); border-radius: var(--radius-sm); padding: var(--space-2) var(--space-3); font-size: var(--text-sm); }
+
 /* ---------- feedback: loading, empty, error ---------- */
 .state { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-4); margin: var(--space-3) 0; border: 1px dashed #8a94a3; border-radius: var(--radius-md); color: var(--color-muted); background: var(--color-surface); }
 .spinner { width: 1.1rem; height: 1.1rem; flex: none; border: 3px solid var(--color-border); border-top-color: var(--color-primary); border-radius: 50%; animation: spin 0.8s linear infinite; }

@@ -1,4 +1,16 @@
-import type { Alert, LoginResult, Medication, NewMedication, NewPatient, Patient, Signup, TodayPatient, UpdatePatient } from "./types";
+import type {
+  Alert,
+  LoginResult,
+  Medication,
+  NewMedication,
+  NewPatient,
+  Patient,
+  PrescriptionDetail,
+  PrescriptionSummary,
+  Signup,
+  TodayPatient,
+  UpdatePatient,
+} from "./types";
 
 // The one place that talks to the Care service.
 // Local default = Care started with `dotnet run`. In a production build the address must be set: a build that
@@ -8,6 +20,22 @@ if (import.meta.env.PROD && configuredUrl === "") {
   throw new Error("VITE_CARE_API_URL is not set. Set it when you run `npm run build` (see docs/deployment-handoff.md).");
 }
 const baseUrl = (configuredUrl || "http://localhost:5070").replace(/\/+$/, "");
+
+/**
+ * The address of the Prescription service, or null when the Prescriptions screen must stay hidden.
+ * Unlike Care, a missing address in a production build is NOT an error: dashboards that were built before this
+ * screen existed keep working, they simply have no "Prescriptions" menu item.
+ */
+export function resolvePrescriptionBaseUrl(configured: string | undefined, isProduction: boolean): string | null {
+  const value = (configured ?? "").trim();
+  if (value === "") return isProduction ? null : "http://localhost:5071";
+  return value.replace(/\/+$/, "");
+}
+
+const prescriptionBaseUrl = resolvePrescriptionBaseUrl(import.meta.env.VITE_PRESCRIPTION_API_URL, import.meta.env.PROD);
+
+/** True when this build knows where the Prescription service is. The menu item is shown only then. */
+export const prescriptionsEnabled: boolean = prescriptionBaseUrl !== null;
 
 const TOKEN_KEY = "dawai.token";
 
@@ -46,27 +74,27 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+// One helper for both services: it adds the token, turns a failed call into an ApiError and handles 401.
+// body is JSON, or FormData for an upload (the browser then sets the multipart Content-Type itself).
+async function send(base: string, method: string, path: string, body?: unknown): Promise<Response> {
   const headers: Record<string, string> = {};
-  if (body !== undefined) headers["Content-Type"] = "application/json";
+  const isForm = body instanceof FormData;
+  if (body !== undefined && !isForm) headers["Content-Type"] = "application/json";
   const sentToken = token;
   if (sentToken) headers["Authorization"] = `Bearer ${sentToken}`;
 
   let response: Response;
   try {
-    response = await fetch(`${baseUrl}${path}`, {
+    response = await fetch(`${base}${path}`, {
       method,
       headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined ? undefined : isForm ? body : JSON.stringify(body),
     });
   } catch {
     throw new ApiError(0, "Cannot reach the server. Check your connection and try again.");
   }
 
-  if (response.ok) {
-    if (response.status === 204) return undefined as T;
-    return (await response.json()) as T;
-  }
+  if (response.ok) return response;
 
   // 401 with a token = the token is expired or invalid: forget it and go back to login.
   // 401 without a token is just a wrong password at login, so the screen shows the message.
@@ -75,6 +103,24 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     unauthorizedHandler?.();
   }
   throw await toApiError(response);
+}
+
+async function readJson<T>(response: Response): Promise<T> {
+  if (response.status === 204) return undefined as T;
+  return (await response.json()) as T;
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  return readJson<T>(await send(baseUrl, method, path, body));
+}
+
+function prescriptionBase(): string {
+  if (prescriptionBaseUrl === null) throw new ApiError(0, "The Prescription service is not set up in this build.");
+  return prescriptionBaseUrl;
+}
+
+async function prescriptionRequest<T>(method: string, path: string, body?: unknown): Promise<T> {
+  return readJson<T>(await send(prescriptionBase(), method, path, body));
 }
 
 async function toApiError(response: Response): Promise<ApiError> {
@@ -110,4 +156,20 @@ export const api = {
 
   listAlerts: (unseenOnly: boolean) => request<Alert[]>("GET", `/alerts?unseenOnly=${unseenOnly}&take=50`),
   markAlertSeen: (id: string) => request<void>("POST", `/alerts/${id}/seen`),
+
+  // Prescription service. Uploading reads the photo and can take about 30 seconds.
+  listPrescriptions: () => prescriptionRequest<PrescriptionSummary[]>("GET", "/prescriptions"),
+  getPrescription: (id: string) => prescriptionRequest<PrescriptionDetail>("GET", `/prescriptions/${id}`),
+  uploadPrescription: (file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return prescriptionRequest<PrescriptionDetail>("POST", "/prescriptions", form);
+  },
+  deletePrescription: (id: string) => prescriptionRequest<void>("DELETE", `/prescriptions/${id}`),
+  setPrescriptionItemStatus: (id: string, itemId: string, status: "Added" | "Rejected" | "Pending") =>
+    prescriptionRequest<PrescriptionDetail>("POST", `/prescriptions/${id}/items/${itemId}/status`, { status }),
+  confirmPrescription: (id: string) => prescriptionRequest<PrescriptionDetail>("POST", `/prescriptions/${id}/confirm`),
+  /** The photo needs the Authorization header, so it is fetched as a blob (an <img src> cannot send it). */
+  getPrescriptionImage: async (id: string): Promise<Blob> =>
+    (await send(prescriptionBase(), "GET", `/prescriptions/${id}/image`)).blob(),
 };

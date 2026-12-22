@@ -1,17 +1,25 @@
 import { useEffect, useState } from "react";
-import { clearToken, hasToken, onUnauthorized } from "./api";
+import { clearToken, hasToken, onUnauthorized, prescriptionsEnabled } from "./api";
 import { AlertsPage } from "./components/AlertsPage";
 import { AuthScreen } from "./components/AuthScreen";
 import { PatientDetailPage } from "./components/PatientDetailPage";
 import { PatientsPage } from "./components/PatientsPage";
+import { PrescriptionsPage } from "./components/PrescriptionsPage";
 import { TodayPage } from "./components/TodayPage";
 
 // No router library: the screen is plain state. "patient" needs the id of the patient to show.
-type Screen = { name: "today" } | { name: "patients" } | { name: "alerts" } | { name: "patient"; patientId: string };
+type Screen =
+  | { name: "today" }
+  | { name: "patients" }
+  | { name: "prescriptions" }
+  | { name: "alerts" }
+  | { name: "patient"; patientId: string };
 
+// "Prescriptions" is shown only when this build knows the address of the Prescription service.
 const navItems = [
   { name: "today", label: "Today" },
   { name: "patients", label: "Patients" },
+  ...(prescriptionsEnabled ? [{ name: "prescriptions", label: "Prescriptions" }] : []),
   { name: "alerts", label: "Alerts" },
 ] as const;
 
@@ -63,6 +71,7 @@ export function App() {
         {screen.name === "patient" && (
           <PatientDetailPage patientId={screen.patientId} onBack={() => setScreen({ name: "patients" })} />
         )}
+        {screen.name === "prescriptions" && <PrescriptionsPage />}
         {screen.name === "alerts" && <AlertsPage />}
       </main>
     </div>

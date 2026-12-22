@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, api, clearToken, hasToken, onUnauthorized, setToken } from "./api";
+import { ApiError, api, clearToken, hasToken, onUnauthorized, resolvePrescriptionBaseUrl, setToken } from "./api";
 
 function reply(status: number, body?: unknown): Response {
   return new Response(body === undefined ? null : JSON.stringify(body), { status });
@@ -110,5 +110,60 @@ describe("api client", () => {
     expect(init.method).toBe("GET");
     expect(init.headers["Authorization"]).toBe("Bearer test-token");
     expect(result).toEqual(answer);
+  });
+
+  // WEB-57
+  it("uploads the photo as multipart to the Prescription service with the same token, without a JSON content type", async () => {
+    setToken("test-token");
+    fetchMock.mockResolvedValue(reply(201, { id: "rx1", status: "Ready", items: [] }));
+    const file = new File(["x"], "photo.jpg", { type: "image/jpeg" });
+
+    await api.uploadPrescription(file);
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("http://localhost:5071/prescriptions");
+    expect(init.method).toBe("POST");
+    expect(init.headers["Authorization"]).toBe("Bearer test-token");
+    expect(init.headers["Content-Type"]).toBeUndefined(); // the browser adds the multipart boundary
+    expect(init.body).toBeInstanceOf(FormData);
+    expect((init.body as FormData).get("file")).toBeInstanceOf(File);
+  });
+
+  // WEB-58
+  it("a 401 from the Prescription service also sends the caregiver back to login", async () => {
+    setToken("expired-token");
+    const handler = vi.fn();
+    onUnauthorized(handler);
+    fetchMock.mockResolvedValue(reply(401));
+
+    await expect(api.listPrescriptions()).rejects.toBeInstanceOf(ApiError);
+
+    expect(hasToken()).toBe(false);
+    expect(handler).toHaveBeenCalledOnce();
+  });
+
+  // WEB-59
+  it("fetches the photo as a blob with the token and sends the item status as JSON", async () => {
+    setToken("test-token");
+    fetchMock.mockResolvedValueOnce(new Response(new Blob(["img"]), { status: 200 }));
+    const blob = await api.getPrescriptionImage("rx1");
+    expect(blob).toBeInstanceOf(Blob);
+    expect(fetchMock.mock.calls[0][0]).toBe("http://localhost:5071/prescriptions/rx1/image");
+    expect(fetchMock.mock.calls[0][1].headers["Authorization"]).toBe("Bearer test-token");
+
+    fetchMock.mockResolvedValueOnce(reply(200, { id: "rx1", items: [] }));
+    await api.setPrescriptionItemStatus("rx1", "i1", "Added");
+    const [url, init] = fetchMock.mock.calls[1];
+    expect(url).toBe("http://localhost:5071/prescriptions/rx1/items/i1/status");
+    expect(init.body).toBe(JSON.stringify({ status: "Added" }));
+  });
+
+  // WEB-60
+  it("a production build without a Prescription address hides the screen and does not throw", () => {
+    expect(resolvePrescriptionBaseUrl("", true)).toBeNull();
+    expect(resolvePrescriptionBaseUrl(undefined, true)).toBeNull();
+    expect(resolvePrescriptionBaseUrl("   ", true)).toBeNull();
+    expect(resolvePrescriptionBaseUrl("", false)).toBe("http://localhost:5071");
+    expect(resolvePrescriptionBaseUrl("https://rx.example.test/", true)).toBe("https://rx.example.test");
   });
 });

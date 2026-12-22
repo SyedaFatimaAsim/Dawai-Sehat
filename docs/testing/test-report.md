@@ -39,13 +39,14 @@ cd web && npm run e2e                             # end-to-end test, needs the s
 | Reminder (`tests/DawaiSehat.Reminder.Tests`) | 406 | 406 | 0 | `dotnet test`, 15 Dec 2026 |
 | Care (`tests/DawaiSehat.Care.Tests`) | 373 | 373 | 0 | `dotnet test`, 15 Dec 2026 |
 | Prescription (`tests/DawaiSehat.Prescription.Tests`) | 291 (183 fast, 108 Integration) | 291 | 0 | `dotnet test`, 22 Dec 2026 |
-| Dashboard unit tests (`web/`) | 41 | 41 | 0 | `npm test`, 15 Dec 2026 (7 files) |
+| Dashboard unit tests (`web/`) | 105 | 105 | 0 | `npm test`, 22 Dec 2026 (10 files); 64 of them are new for the Prescriptions screen (WEB-50 to WEB-108) |
 | End to end (Playwright) | 7 plan rows (E2E-01, 02, 04, 05, 06, 07 in one spec, plus E2E-08 by script) | all passing | 0 | Run of 12 Dec 2026, about 4.7 minutes. Taken from the test plan; **not re-run for this report** |
 
 Notes:
 
 - Counts are test methods as the runner counts them (a test with several inputs counts once per input).
 - E2E-08 is a manual run of `web/e2e/send-reply.mjs`, not an automated test.
+- The Prescriptions screen is covered by unit tests with a mocked api module only. It was not clicked through with a real Prescription service or a browser, and there is no Playwright test for it (E2E-03 stays Planned). RX-07 is only partly covered (WEB-71, WEB-76).
 - Rows still **Planned** in the plan: E2E-03 (prescription), SF-01 to SF-06 (E2E and prompt-injection versions), RX-01 to RX-09 (Prescription features; the skeleton rows PX-* are passing), DS-01 to DS-05, DS-09, WH-09, WH-10, RP-09, CA-10, EV-01 to EV-06. Several of these are covered by other rows (for example DS-04 by RM-49, and SF-05 partly by RM-39); the plan has not been cleaned up.
 
 ## 5. Safety rules and the tests that cover them
