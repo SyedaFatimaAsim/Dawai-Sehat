@@ -12,6 +12,8 @@
     <PackageReference Include="Aspire.Hosting.AppHost" Version="17.0.0" />
     <PackageReference Include="Aspire.Hosting.Dotnet" Version="17.0.0" />
     <PackageReference Include="Aspire.Hosting.Kafka" Version="17.0.0" />
+    <!-- Pinned directly: Aspire brings in 18.1.0, which has a known high severity advisory (GHSA-r5w3-c3gf-w53h). Remove when Aspire updates it. -->
+    <PackageReference Include="YamlDotNet" Version="18.1.2" />
     <PackageReference Include="Aspire.Hosting.PostgreSQL" Version="17.0.0" />
   </ItemGroup>
 
