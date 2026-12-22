@@ -102,7 +102,7 @@ Answers to expect:
 
 ## 9. Testing (know your numbers)
 
-- Counts (last verified): Reminder 406, Care 373, Prescription 263, dashboard 41 (Vitest), plus one Playwright click-through. Every test has an ID in `docs/testing/test-plan.md` (CA-, RM-, WEB-, PX-). The test report maps **safety rules to test IDs**.
+- Counts (last verified): Reminder 406, Care 373, Prescription 291, dashboard 41 (Vitest), plus one Playwright click-through. Every test has an ID in `docs/testing/test-plan.md` (CA-, RM-, WEB-, PX-). The test report maps **safety rules to test IDs**.
 - Layers: pure unit tests on `Domain/`; API tests with `WebApplicationFactory`; **integration tests with Testcontainers** (real PostgreSQL, the pgvector image for Prescription); Vitest + Testing Library; Playwright in a real browser against the whole stack.
 - Techniques: a fixed `TimeProvider` (no real clock), fake WhatsApp/Gemini, tests that prove "the database decides" with parallel calls (two claims, one winner).
 - **Honest points:** a few tests were flaky once (Docker connection) and are documented; the e2e step for patient edit was written but first run later, and it found the CORS bug; CI does not run e2e.

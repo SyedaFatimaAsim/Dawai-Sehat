@@ -40,6 +40,7 @@ public static class PrescriptionEndpoints
         group.MapGet("/{id:guid}", GetOne);
         group.MapGet("/{id:guid}/image", GetImage);
         group.MapDelete("/{id:guid}", Delete);
+        group.MapReview(); // item status and confirm
     }
 
     // Only the caller's own prescriptions, newest first.
@@ -275,7 +276,7 @@ public static class PrescriptionEndpoints
     }
 
     // The matched catalog rows are read in one query.
-    private static async Task<PrescriptionDetail> ToDetailAsync(PrescriptionDraft p, PrescriptionDbContext db, IConfiguration config, CancellationToken ct)
+    internal static async Task<PrescriptionDetail> ToDetailAsync(PrescriptionDraft p, PrescriptionDbContext db, IConfiguration config, CancellationToken ct)
     {
         var ids = p.Items.Where(i => i.MatchedMedicineId != null).Select(i => i.MatchedMedicineId!.Value).Distinct().ToList();
         var catalog = ids.Count == 0 ? [] : await db.MedicineCatalog.AsNoTracking().Where(m => ids.Contains(m.Id)).ToDictionaryAsync(m => m.Id, ct);
@@ -297,5 +298,5 @@ public static class PrescriptionEndpoints
             safe.Confidence, MatchSafety.IsLowConfidence(safe, threshold), safe.StrengthMismatch, safe.StrengthUnverified, safe.FormMismatch);
     }
 
-    private static IResult Error(int status, string message) => Results.Json(new ApiError(message), statusCode: status);
+    internal static IResult Error(int status, string message) => Results.Json(new ApiError(message), statusCode: status);
 }

@@ -692,6 +692,21 @@ Skeleton only: database, token check, health, CORS and one list endpoint. Upload
 | PX-196 | Integration | Caller disconnects while matching | Cancel the request during a slow matcher | Items still matched, run row written | P1 | Passing | MatchingIntegrationTests.Upload_CallerDisconnectsWhileMatching_TheDraftIsStillMatched |
 | PX-197 | Integration | Hanging embedding | Generator never answers, short budget | Spelling search, match shown | P1 | Passing | MatchingIntegrationTests.Upload_HangingEmbedding_EndsAtTheTimeBudget_AndUsesSpelling |
 | PX-198 | Evaluation | Unknown and lookalike names (synthetic) | 10 names not in the catalog | 10 of 10 have no match or low confidence (measured) | P2 | Passing | MatchingIntegrationTests.Evaluation_UnknownNames_AreNotPresentedConfidently |
+| PX-199 | Integration | Set an item status | Pending, Rejected, Added in turn | 200 with the same detail as GET; only that status changes, nothing read is edited | P1 | Passing | ReviewTests.SetStatus_PendingRejectedAndAdded_ReturnsTheDetail_AndChangesOnlyThatStatus |
+| PX-200 | Integration | Allowed moves and repeats (while the prescription is Ready; after Confirmed every change is 409) | Pending, Rejected, Rejected, Added, Added | All 200; item ends Added | P1 | Passing | ReviewTests.SetStatus_RejectedToAdded_IsAllowed_AndTheSameStatusAgainIs200 |
+| PX-201 | Safety | Added is final | Added item set to Pending or Rejected | 409; still Added | P1 | Passing | ReviewTests.SetStatus_AddedIsFinal |
+| PX-202 | Integration | Bad status body | "Accepted", "added", "3", 3, null, {}, array, bad JSON, empty | 400 with ApiError; nothing changed | P1 | Passing | ReviewTests.SetStatus_BadBody_Returns400_AndChangesNothing |
+| PX-203 | Integration | Body that is not JSON | Plain text content type | 400 | P2 | Passing | ReviewTests.SetStatus_NotJsonContentType_Returns400 |
+| PX-204 | Safety | Foreign or missing ids | Other caregiver, unknown prescription, unknown item, item of another prescription | 404 on both endpoints; nothing changed | P1 | Passing | ReviewTests.ForeignOrMissingPrescriptionOrItem_Returns404_AndChangesNothing |
+| PX-205 | Integration | No token | Both endpoints | 401 | P1 | Passing | ReviewTests.WithoutToken_BothEndpointsReturn401 |
+| PX-206 | Integration | Confirm | Every item Added or Rejected | 200, Confirmed, ConfirmedAt from the clock, same detail as GET | P1 | Passing | ReviewTests.Confirm_WithEveryItemAddedOrRejected_SetsConfirmedAndTheTime |
+| PX-207 | Integration | Confirm twice | Second confirm an hour later | 200, ConfirmedAt unchanged (also below one microsecond) | P1 | Passing | ReviewTests.Confirm_Again_Returns200_WithTheFirstConfirmedAt |
+| PX-208 | Safety | Confirm with an undecided item | One item Pending, or Accepted | 409; stays Ready | P1 | Passing | ReviewTests.Confirm_WithAnUndecidedItem_Returns409_AndStaysReady |
+| PX-209 | Integration | Confirm with nothing to confirm | Ready with zero items; Failed | 409 | P1 | Passing | ReviewTests.Confirm_ZeroItemsOrFailed_Returns409 |
+| PX-210 | Integration | Item change when not Ready | Draft, Failed, Confirmed | 409 | P1 | Passing | ReviewTests.SetStatus_WhenNotReady_Returns409 |
+| PX-211 | Safety | Confirm waits for a running item change | Test holds the row lock and sets an item Pending, then commits | Confirm waited, then 409; stays Ready | P1 | Passing | ReviewTests.Confirm_WaitsForARunningItemChange_AndThenSeesThePendingItem |
+| PX-212 | Safety | Item change waits for a running confirm | Test holds the row lock and confirms, then commits | Item change waited, then 409; items unchanged | P1 | Passing | ReviewTests.SetStatus_WaitsForARunningConfirm_AndThenIsRefused |
+| PX-213 | Safety | Real race | Confirm and "set Pending" sent together, 10 rounds | One 200 and one 409 each round; never Confirmed with a Pending item | P1 | Passing | ReviewTests.ConfirmAndSetPendingAtTheSameTime_NeverLeaveAConfirmedPrescriptionWithAPendingItem |
 
 ### 3.7 Safety
 
