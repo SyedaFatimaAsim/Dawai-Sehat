@@ -62,6 +62,20 @@ export function onUnauthorized(handler: (() => void) | null): void {
   unauthorizedHandler = handler;
 }
 
+/** "Too many attempts. Please wait about 5 minutes and try again." The wait comes from the Retry-After header (seconds). */
+export function tooManyRequestsMessage(retryAfter: string | null): string {
+  const seconds = retryAfter !== null && /^\d+$/.test(retryAfter.trim()) ? Number(retryAfter.trim()) : 0;
+  let wait = "a moment";
+  if (seconds >= 3600) {
+    const hours = Math.ceil(seconds / 3600);
+    wait = `about ${hours} ${hours === 1 ? "hour" : "hours"}`;
+  } else if (seconds >= 60) {
+    const minutes = Math.ceil(seconds / 60);
+    wait = `about ${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+  }
+  return `Too many attempts. Please wait ${wait} and try again.`;
+}
+
 /** An error answer from Care. fieldErrors comes from a 400 validation answer: { field: [messages] }. */
 export class ApiError extends Error {
   status: number;
@@ -130,7 +144,11 @@ async function toApiError(response: Response): Promise<ApiError> {
   } catch {
     // The answer had no JSON body; use the generic message below.
   }
-  const message = data.error ?? data.title ?? `Request failed (${response.status}).`;
+  // 429 from the rate limiter (Care) or the upload cap: one clear text for every screen, whatever the server wrote.
+  const message =
+    response.status === 429
+      ? tooManyRequestsMessage(response.headers.get("Retry-After"))
+      : (data.error ?? data.title ?? `Request failed (${response.status}).`);
   return new ApiError(response.status, message, data.errors ?? {});
 }
 

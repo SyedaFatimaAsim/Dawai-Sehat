@@ -36,6 +36,10 @@ public sealed class CareTestApp : IDisposable
             b.UseSetting("Jwt:Issuer", issuer);
             b.UseSetting("Jwt:Audience", audience);
             b.UseSetting("Jwt:ExpiresMinutes", expiresMinutes);
+            // The existing tests call login, signup and the other endpoints many times from one address: the limits are
+            // off here, in one place. A test of the limiter itself passes its own numbers in `settings` (they win).
+            foreach (var limit in new[] { "Login:PerMinute", "Signup:PerHour", "Writes:PerMinute", "Reads:PerMinute" })
+                b.UseSetting("RateLimiting:" + limit, "0");
             foreach (var (key, value) in settings ?? new Dictionary<string, string?>()) b.UseSetting(key, value);
             // Replaces the real clock. The login token is also issued by this clock, so a clock in the past needs a
             // long expiresMinutes, or the (real-time) token check would find the token already expired.

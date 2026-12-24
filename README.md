@@ -154,7 +154,7 @@ Not built yet:
 - **Gateway (YARP).** The dashboard calls Care directly.
 - **Redis lock.** Run exactly one Reminder instance and one Care instance for now.
 - **Voice notes.** A voice message is stored and ignored.
-- **Rate limiting** on login and signup. Only account lockout (5 failures) exists.
+- **Rate limiting in Prescription and Reminder.** Care has it (login 5 per minute and signup 3 per hour per address, writes 60 and reads 300 per minute per caregiver); the counters are in memory, so only one Care instance is supported, and behind a load balancer `ForwardedHeaders__KnownProxies` must be set (see `docs/deployment-handoff.md`). Prescription has its own daily upload cap only.
 - **Patients are archived, not deleted.** A caregiver can edit name, language and time zone and archive or restore a patient, but cannot change the WhatsApp number or delete a patient for good. An archived patient keeps its number, so the number cannot be used for a new patient.
   - Restore does not reverse STOP: an opted-out patient stays opted out. An archived patient's number stays reserved and there is no way to release it yet.
   - Archive ordering relies on `OccurredAt` from one Care instance and clock (Reminder ignores an older event). Medicines can still be deleted for an archived patient.
@@ -175,7 +175,7 @@ Known accepted gaps in the follow-up logic (all listed in the hand-off notes): a
 | [docs/run-locally.md](docs/run-locally.md) | Run everything on one computer, simulate a reply, run the tests |
 | [docs/demo-script.md](docs/demo-script.md) | Scenes of the demo video |
 | [docs/deployment-handoff.md](docs/deployment-handoff.md) | Dockerfiles, health checks, settings and secret names, migrations, topics |
-| [docs/hardening-plan.md](docs/hardening-plan.md) | Plan (not built yet): rate limiting, running more than one instance, data cleanup |
+| [docs/hardening-plan.md](docs/hardening-plan.md) | Rate limiting (built in Care); plans for running more than one instance and data cleanup |
 | [docs/interview-guide.md](docs/interview-guide.md) | Study guide to explain the project in an interview: pitch, decisions with reasons, question bank, honest limits |
 | [docs/testing/test-plan.md](docs/testing/test-plan.md) | Every test case with ID, status and test name |
 | [docs/testing/test-report.md](docs/testing/test-report.md) | Results, safety coverage, flaky tests, gaps |
