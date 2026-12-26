@@ -8,7 +8,7 @@ Tested: the Reminder service (WhatsApp send, webhook, reply parsing, scheduler, 
 
 The Prescription service has a database with the `vector` extension, token check, health, CORS, photo upload with reading (fake reader; the Gemini reader only against a fake HTTP handler, never the real service) and its list, get, image and delete endpoints, the confirm step (item status and confirm, with the row lock), plus the medicine catalog data and its embeddings plumbing (CSV reader, seed, fake and Gemini embedding generators; Gemini only against a fake HTTP handler, never the real service) and only that is tested (PX-01 to PX-213; PX-45 to PX-49 are unused numbers). Matching of read medicines against the catalog (retrieval, matcher, safety rules) is tested with fake embeddings and a fake HTTP handler for Gemini (PX-164 to PX-198).
 
-Not built, so not tested: a dashboard screen for prescriptions, the real Gemini vision call (not run in CI), Gateway, Redis lock, voice notes. Their rows in the plan (RX-*, DS-09, WH-09, SF-02 to SF-06 and others) have the status Planned.
+Not built, so not tested: a dashboard screen for prescriptions, the real Gemini vision call (not run in CI), Gateway, voice notes. Their rows in the plan (RX-*, DS-09, WH-09, SF-02 to SF-06 and others) have the status Planned.
 
 ## 2. Environment
 
@@ -16,6 +16,7 @@ Not built, so not tested: a dashboard screen for prescriptions, the real Gemini 
 |---|---|
 | Runtime | .NET 10, xUnit and FluentAssertions |
 | Database | PostgreSQL in Docker, started per test class with Testcontainers (Docker Desktop must run). The Prescription tests use the image `pgvector/pgvector:pg17`, because plain PostgreSQL has no `vector` extension |
+| Redis | A throwaway `redis:7-alpine` container (Testcontainers) for the scheduler lock tests (RM-108 to RM-110); Docker must run |
 | Kafka | Not started by the .NET tests. Producers and consumers are tested with fake producers and consumers; the real broker is used only in the end-to-end run under Aspire |
 | WhatsApp | `FakeWhatsappSender` and fake HTTP handlers. No call to Meta, no real phone number (placeholders like `920000000001`) |
 | Time | A fixed clock (`TimeProvider`) in tests that depend on the time |
@@ -36,8 +37,8 @@ cd web && npm run e2e                             # end-to-end test, needs the s
 
 | Area | Tests | Passed | Failed | How it was measured |
 |---|---|---|---|---|
-| Reminder (`tests/DawaiSehat.Reminder.Tests`) | 406 | 406 | 0 | `dotnet test`, 15 Dec 2026 |
-| Care (`tests/DawaiSehat.Care.Tests`) | 373 | 373 | 0 | `dotnet test`, 15 Dec 2026 |
+| Reminder (`tests/DawaiSehat.Reminder.Tests`) | 420 | 420 | 0 | `dotnet test`, 26 Dec 2026 (14 new: scheduler lock, Redis lock, two schedulers, two publishers) |
+| Care (`tests/DawaiSehat.Care.Tests`) | 375 | 375 | 0 | `dotnet test`, 26 Dec 2026 (2 new: two outbox publishers) |
 | Prescription (`tests/DawaiSehat.Prescription.Tests`) | 291 (183 fast, 108 Integration) | 291 | 0 | `dotnet test`, 22 Dec 2026 |
 | Dashboard unit tests (`web/`) | 105 | 105 | 0 | `npm test`, 22 Dec 2026 (10 files); 64 of them are new for the Prescriptions screen (WEB-50 to WEB-108) |
 | End to end (Playwright) | 7 plan rows (E2E-01, 02, 04, 05, 06, 07 in one spec, plus E2E-08 by script) | all passing | 0 | Run of 12 Dec 2026, about 4.7 minutes. Taken from the test plan; **not re-run for this report** |
@@ -68,7 +69,7 @@ The rules are from section 8 of `docs/architecture.md`. Only tests that exist ar
 | The AI may only choose among retrieved catalog rows | PX-173, PX-181 | Prompt injection on a real photo (SF-03) Planned |
 | Message text is data, not an instruction | RP-10 (instruction-like text gives UNKNOWN) | SF-02 and SF-03 (E2E and prescription) Planned |
 | Duplicate deliveries do nothing twice | WH-08, WH-15, DB-04, RM-03, RM-16, RM-34, RM-35, RM-50, RM-73, CA-66, CA-123 | None |
-| Outbox: change and event together | CA-31, CA-55, CA-57, CA-63, RM-57 to RM-61 | Kafka itself is faked in these tests |
+| Outbox: change and event together | CA-31, CA-55, CA-57, CA-63, RM-57 to RM-61, RM-112, RM-113, CA-148, CA-149 | Kafka itself is faked in these tests |
 | Times in UTC, shown in Asia/Karachi | DB-06, DS-06, RM-20 to RM-23, CA-42, CA-105, CA-116, WEB-14 | None |
 | Runs without secrets and without Meta | WA-01, WA-02, WA-07, CA-83 to CA-85, CA-17, WA-20 (manual send endpoints hidden in production) | None |
 | A medicine is active only after the caregiver confirms (prescription draft) | The confirm step only records item statuses and the confirmation (PX-199 to PX-213); it creates no medicine, so a draft is never active. Adding the medicine to Care is the dashboard screen, not built | RX-07 and E2E-03 Planned |
@@ -90,7 +91,7 @@ Both open cases touch Docker and timing, so a machine under load is the first su
 - **A real phone.** No test on a real device. The Roman Urdu texts (`ReplyTexts.cs`) are marked for the owner to review and were not tried with a real elderly user.
 - **Voice notes.** Voice messages are only stored (WH-14, RM-44). Understanding them is not built.
 - **Load and performance.** No load test. The scheduler handles patients one after another, and the hand-off notes say so.
-- **Several instances.** All tests assume one Reminder and one Care instance. There is no test for two instances at once, and no Redis lock.
+- **Several instances.** Two schedulers (with a fake lock) and two outbox publishers on one real database are tested (RM-107, RM-112, RM-113, CA-148, CA-149), and the Redis lock alone against a real Redis (RM-108 to RM-110). Not tested: two real Reminder processes with a real Redis and a real Redis outage under load; the rate limiter counters stay per process.
 - **Real Kafka in .NET tests.** The broker is faked. Only the end-to-end run uses a real one.
 - **Security scanning.** No penetration test, dependency scan or static analysis tool beyond the code reviews done for each pull request.
 - **Browsers other than Chromium** and real phones for the dashboard (the layout was checked at 390x844 in Chromium).

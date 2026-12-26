@@ -11,4 +11,10 @@ public class ReminderSchedulerOptions
 
     /// <summary>Minutes after the second reminder with no answer before the dose is marked Missed (and the caregiver event is written).</summary>
     public int MissedAfterSecondMinutes { get; set; } = 30;
+
+    /// <summary>
+    /// Time to live of the Redis scheduler lock in seconds (only used when ConnectionStrings:redis is set). Must be longer than the
+    /// longest expected tick (a tick can wait up to 10 s per Meta call), otherwise a second instance could start while the first still works.
+    /// </summary>
+    public int LockSeconds { get; set; } = 60;
 }

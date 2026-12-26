@@ -84,7 +84,8 @@ Full design and the reasons: [docs/architecture.md](docs/architecture.md) and [A
 - C# on .NET 10, ASP.NET Core minimal APIs, EF Core with PostgreSQL (Npgsql)
 - Kafka (Confluent.Kafka), transactional outbox
 - ASP.NET Core Identity and JWT
-- .NET Aspire (starts PostgreSQL, Kafka and the services with one command)
+- Redis (StackExchange.Redis): scheduler lock only, [ADR 003](docs/decisions/003-redis-scheduler-lock.md)
+- .NET Aspire (starts PostgreSQL, Kafka, Redis and the services with one command)
 - Meta WhatsApp Business Cloud API (approved templates)
 - React, TypeScript and Vite for the dashboard
 - Tests: xUnit, FluentAssertions, Testcontainers, WebApplicationFactory, Vitest, Playwright
@@ -152,7 +153,7 @@ Not built yet:
 
 - **The rest of Prescription:** a real-browser test of the new screen (it is unit-tested only, no Playwright test yet). Photo upload, reading and catalog matching (RAG) exist; their accuracy on real prescriptions is unmeasured (see [ADR 002](docs/decisions/002-prescription-service.md)); the caregiver checks and adds every medicine through the dashboard screen, nothing is added by itself.
 - **Gateway (YARP).** The dashboard calls Care directly.
-- **Redis lock.** Run exactly one Reminder instance and one Care instance for now.
+- **More than one instance.** The Reminder scheduler lock (Redis) and the outbox claim (`SKIP LOCKED`) make several Reminder and Care instances safe for reminders and events, but this was only tested with two schedulers or publishers in one test, not with real parallel deployments. Without `ConnectionStrings:redis` run ONE Reminder instance. If Redis is down the scheduler still runs (fail-open), so a reminder can rarely be sent twice. The rate-limit counters are still per process.
 - **Voice notes.** A voice message is stored and ignored.
 - **Rate limiting** on login and signup. Only account lockout (5 failures) exists.
 - **Patients are archived, not deleted.** A caregiver can edit name, language and time zone and archive or restore a patient, but cannot change the WhatsApp number or delete a patient for good. An archived patient keeps its number, so the number cannot be used for a new patient.
@@ -175,9 +176,10 @@ Known accepted gaps in the follow-up logic (all listed in the hand-off notes): a
 | [docs/run-locally.md](docs/run-locally.md) | Run everything on one computer, simulate a reply, run the tests |
 | [docs/demo-script.md](docs/demo-script.md) | Scenes of the demo video |
 | [docs/deployment-handoff.md](docs/deployment-handoff.md) | Dockerfiles, health checks, settings and secret names, migrations, topics |
-| [docs/hardening-plan.md](docs/hardening-plan.md) | Plan (not built yet): rate limiting, running more than one instance, data cleanup |
+| [docs/hardening-plan.md](docs/hardening-plan.md) | Rate limiting and running more than one instance (built), data cleanup (plan) |
 | [docs/interview-guide.md](docs/interview-guide.md) | Study guide to explain the project in an interview: pitch, decisions with reasons, question bank, honest limits |
 | [docs/testing/test-plan.md](docs/testing/test-plan.md) | Every test case with ID, status and test name |
 | [docs/testing/test-report.md](docs/testing/test-report.md) | Results, safety coverage, flaky tests, gaps |
 | [docs/decisions/001-microservices.md](docs/decisions/001-microservices.md) | Why three services |
 | [docs/decisions/002-prescription-service.md](docs/decisions/002-prescription-service.md) | Prescription service: pgvector and pg_trgm, choices for the build |
+| [docs/decisions/003-redis-scheduler-lock.md](docs/decisions/003-redis-scheduler-lock.md) | Why the scheduler lock is in Redis and fails open |

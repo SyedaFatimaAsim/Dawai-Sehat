@@ -8,7 +8,7 @@ using Microsoft.Extensions.Logging;
 
 namespace DawaiSehat.Reminder.Tests.Outbox;
 
-// Test plan: RM-57 to RM-60 (RM-61 is in OutboxRegistrationTests). The publisher is tested with a fake producer: no Kafka is needed. The outbox rows
+// Test plan: RM-57 to RM-60 and RM-112, RM-113 (RM-61 is in OutboxRegistrationTests). The publisher is tested with a fake producer: no Kafka is needed. The outbox rows
 // are real (PostgreSQL via Testcontainers, Docker must be running).
 [Collection("postgres")]
 [Trait("Category", "Integration")]
@@ -150,6 +150,63 @@ public sealed class OutboxPublisherTests(PostgresFixture postgres) : IAsyncLifet
 
         logger.Messages.Should().NotBeEmpty();
         logger.Messages.Should().NotContain(m => m.Contains("Secret Patient Name") || m.Contains("doses"));
+    }
+
+    [Fact] // RM-112
+    public async Task TwoPublishers_AtTheSameTime_PublishEveryRowExactlyOnce()
+    {
+        await AddRows(60);
+        var producer = new CountingProducer();
+        var first = CreatePublisher(producer);
+        var second = CreatePublisher(producer);
+
+        // Each publisher polls until no unsent row is left. A row locked by the other one is skipped, not waited for.
+        async Task Drain(OutboxPublisher publisher)
+        {
+            for (var round = 0; round < 50 && (await Rows()).Values.Any(r => r.SentAt is null); round++)
+                await publisher.PublishBatchAsync(CancellationToken.None);
+        }
+        await Task.WhenAll(Drain(first), Drain(second));
+
+        producer.Keys.Should().HaveCount(60).And.OnlyHaveUniqueItems();
+        (await Rows()).Values.Should().OnlyContain(r => r.SentAt != null && r.Attempts == 1);
+    }
+
+    [Fact] // RM-113
+    public async Task WhileOnePublisherHoldsTheRows_TheOtherSkipsThem_AndNothingIsSentTwice()
+    {
+        await AddRows(3);
+        var gate = new TaskCompletionSource();
+        var firstProducer = new CountingProducer { WaitFor = gate.Task };
+        var secondProducer = new CountingProducer();
+
+        var firstRun = CreatePublisher(firstProducer).PublishBatchAsync(CancellationToken.None);
+        await firstProducer.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10)); // the first publisher is inside Kafka and holds all 3 rows
+
+        var secondResult = await CreatePublisher(secondProducer).PublishBatchAsync(CancellationToken.None);
+
+        secondResult.Should().BeFalse();
+        secondProducer.Keys.Should().BeEmpty();
+
+        gate.SetResult();
+        await firstRun;
+        firstProducer.Keys.Should().HaveCount(3);
+        (await Rows()).Values.Should().OnlyContain(r => r.SentAt != null && r.Attempts == 1);
+    }
+
+    private sealed class CountingProducer : IEventProducer
+    {
+        private readonly System.Collections.Concurrent.ConcurrentQueue<string> _keys = new();
+        public IReadOnlyCollection<string> Keys => _keys;
+        public Task? WaitFor { get; set; }
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task ProduceAsync(string topic, string key, string type, string payload, CancellationToken cancellationToken)
+        {
+            Entered.TrySetResult();
+            if (WaitFor is not null) await WaitFor;
+            _keys.Enqueue(key);
+        }
     }
 
     private sealed class FixedClock(DateTimeOffset now) : TimeProvider

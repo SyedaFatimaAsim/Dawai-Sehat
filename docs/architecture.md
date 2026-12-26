@@ -52,7 +52,7 @@ Every technology has one real job. This table is the answer to "why is this here
 | Vector search | **pgvector** (Postgres extension) | RAG: medicine catalog and prescription embeddings, no separate vector database |
 | Messaging between services | **Kafka** (Confluent.Kafka) | Events between services; partition key = `patientId` |
 | Reliable events | Outbox table in each service | Database change and event are saved together |
-| Cache and locks | **Redis** | Scheduler lock and duplicate-webhook check |
+| Cache and locks | **Redis** | Scheduler lock (built, ADR 003: Redis lock around the whole tick, fail-open; outbox publishers use `FOR UPDATE SKIP LOCKED` in the database); duplicate-webhook check still planned |
 | AI | Gemini via **Microsoft.Extensions.AI** | Prescription reading, embeddings, reply and voice understanding, agent tool calling |
 | AI protocol | MCP C# SDK | Read-only tools for Claude Desktop |
 | WhatsApp | Meta WhatsApp Business Cloud API | Send reminders, receive replies on a webhook |
@@ -162,7 +162,7 @@ DawaiSehat/
 
 ### 4.5 Life of one reminder
 
-1. Every minute the Reminder Service scheduler takes a Redis lock and picks due doses (`dose_events`, status Pending).
+1. Every 30 seconds (setting `Reminder:TickSeconds`) the Reminder Service scheduler takes a Redis lock and picks due doses (`dose_events`, status Pending).
 2. It sends an approved WhatsApp template and increments `reminders_sent`.
 3. The patient replies "le li" (text or voice). Meta posts it to the webhook.
 4. The webhook verifies the signature, checks Redis for a duplicate message ID, saves the message, and returns 200 at once.

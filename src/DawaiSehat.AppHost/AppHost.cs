@@ -19,13 +19,19 @@ var prescriptionDb = postgres.AddDatabase("prescription-db", "prescription_db");
 // ConnectionStrings:kafka (the bootstrap servers). Topics are created on first use locally; names: docs/deployment-handoff.md.
 var kafka = builder.AddKafka("kafka");
 
+// Redis, for the Reminder scheduler lock only (ADR 003): with several Reminder instances only one runs a tick. Reminder gets it as
+// ConnectionStrings:redis. Not used for anything else yet (no cache, no rate-limit counters). If Redis is down Reminder still works (fail-open).
+var redis = builder.AddRedis("redis");
+
 // WithReference gives the service its connection string (ConnectionStrings:reminder-db).
 // WaitFor starts the service only after the database is ready.
 builder.AddDotnetProject("reminder", "../DawaiSehat.Reminder/DawaiSehat.Reminder.csproj")
     .WithReference(reminderDb)
     .WithReference(kafka) // Reminder reads the Care topics (schedule sync)
+    .WithReference(redis) // scheduler lock
     .WaitFor(reminderDb)
-    .WaitFor(kafka);
+    .WaitFor(kafka)
+    .WaitFor(redis);
 
 // Care's address: launchSettings.json says http://localhost:5070. Aspire normally takes the port of a launch profile for the
 // endpoint it shows, but this was not checked (the AppHost was not started). Not forced with WithHttpEndpoint: a second endpoint

@@ -26,13 +26,16 @@ public readonly record struct TickResult(int Sent, int Failed, int Missed = 0)
 /// - Follow-up (EscalatePatientAsync): one second reminder after SecondReminderAfterMinutes without an answer, then Missed (and a
 ///   DoseMissed outbox event in the same transaction) after MissedAfterSecondMinutes. Opted-out and inactive patients are never escalated.
     ///   After downtime a second reminder is sent only within EscalationGraceMinutes (10) of its due time; a later dose goes to Missed without a message.
-/// - Assumes ONE Reminder instance. With several, two could send at the same moment; a Redis lock is the follow-up.
+/// - Several instances: the whole tick runs only while the Redis lock is held (ISchedulerLock, ADR 003). If Redis cannot be reached the tick
+///   runs anyway (fail-open): a missed medicine reminder is worse than a rare duplicate message, and the unique index on dose_events still
+///   prevents duplicate dose rows.
 /// - Logs only counts, patient ids and dose ids. Never numbers, names or medicine names.
 /// </summary>
 public class ReminderScheduler(
     IServiceScopeFactory scopeFactory,
     TimeProvider clock,
     IOptions<ReminderSchedulerOptions> options,
+    ISchedulerLock schedulerLock,
     ILogger<ReminderScheduler> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -76,6 +79,42 @@ public class ReminderScheduler(
     /// Returns how many reminders were sent and how many doses or patients failed (also skipped bad data).
     /// </summary>
     public async Task<TickResult> RunOnceAsync(CancellationToken cancellationToken)
+    {
+        IAsyncDisposable? handle;
+        try
+        {
+            handle = await schedulerLock.TryAcquireAsync(TimeSpan.FromSeconds(options.Value.LockSeconds), cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            // Fail-open (ADR 003): when the lock service cannot be asked, the tick still runs. A missed medicine reminder is worse
+            // than a rare duplicate message. Error type only; the lock key and the message hold nothing private but are not needed.
+            logger.LogWarning("Scheduler lock unavailable, running the tick without it: {ErrorType}", ex.GetType().Name);
+            return await RunTickAsync(cancellationToken);
+        }
+
+        if (handle is null)
+        {
+            // Another instance runs this tick. Normal with several instances, so no warning.
+            logger.LogDebug("Scheduler tick skipped: another instance holds the lock");
+            return new TickResult(0, 0);
+        }
+
+        try
+        {
+            return await RunTickAsync(cancellationToken);
+        }
+        finally
+        {
+            await handle.DisposeAsync(); // released even when the tick throws
+        }
+    }
+
+    private async Task<TickResult> RunTickAsync(CancellationToken cancellationToken)
     {
         var now = clock.GetUtcNow();
 

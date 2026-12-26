@@ -44,19 +44,26 @@ public sealed class OutboxPublisher(
     }
 
     /// <summary>
-    /// One poll: sends up to <see cref="BatchSize"/> unsent rows, oldest first.
+    /// One poll: claims up to <see cref="BatchSize"/> unsent rows, oldest first, and sends them.
     /// Returns true when the batch was full and all of it was sent (more rows may be waiting: poll again at once).
     /// Returns false when nothing is left or when sending failed (the rest stays for the next poll).
+    ///
+    /// Several instances: the rows are claimed with SELECT ... FOR UPDATE SKIP LOCKED inside one short transaction. A second
+    /// instance does not wait and does not take the same rows: it skips rows that are locked and takes the next ones.
+    /// The locks end with the commit. Trade-off (at-least-once): if the app crashes after Kafka accepted a message but before
+    /// the commit, the transaction is rolled back and the row is published AGAIN. The reader skips events it already saw (EventId).
+    /// With SKIP LOCKED two instances may also publish events of one patient in the other order; the readers handle this
+    /// (Reminder ignores an older snapshot, Care's dose status lets Taken beat Missed).
     /// </summary>
     public async Task<bool> PublishBatchAsync(CancellationToken cancellationToken)
     {
         using var scope = scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<CareDbContext>();
 
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+
         var batch = await db.OutboxMessages
-            .Where(m => m.SentAt == null)
-            .OrderBy(m => m.CreatedAt).ThenBy(m => m.Id)
-            .Take(BatchSize)
+            .FromSql($"SELECT * FROM outbox_messages WHERE sent_at IS NULL ORDER BY created_at, id LIMIT {BatchSize} FOR UPDATE SKIP LOCKED")
             .ToListAsync(cancellationToken);
 
         var sent = 0;
@@ -67,23 +74,36 @@ public sealed class OutboxPublisher(
             {
                 await producer.ProduceAsync(message.Topic, message.Key, message.Type, message.Payload, cancellationToken);
             }
-            catch (Exception e) when (e is not OperationCanceledException)
+            catch (OperationCanceledException)
+            {
+                // Shutting down: this row was not tried, so its attempt is not counted. Keep the marks of rows already sent.
+                message.Attempts--;
+                await CommitAsync(db, transaction);
+                throw;
+            }
+            catch (Exception e)
             {
                 // Keep the row unsent (the attempt is counted) and STOP: sending later rows first would break the order.
                 // Never log the payload: it holds patient data.
-                await db.SaveChangesAsync(CancellationToken.None);
+                await CommitAsync(db, transaction);
                 logger.LogWarning("Outbox event {EventId} not sent (attempt {Attempts}): {Reason}",
                     message.Id, message.Attempts, e.GetType().Name);
                 return false;
             }
 
-            // Marked sent only AFTER Kafka confirmed. Saved one by one, so a crash loses at most one mark.
+            // Marked sent only AFTER Kafka confirmed.
             message.SentAt = clock.GetUtcNow();
-            await db.SaveChangesAsync(CancellationToken.None);
             sent++;
         }
 
+        await CommitAsync(db, transaction);
         if (sent > 0) logger.LogInformation("Outbox: sent {Count} event(s).", sent);
         return batch.Count == BatchSize;
+    }
+
+    private static async Task CommitAsync(CareDbContext db, Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction transaction)
+    {
+        await db.SaveChangesAsync(CancellationToken.None);
+        await transaction.CommitAsync(CancellationToken.None);
     }
 }

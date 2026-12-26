@@ -40,7 +40,8 @@ builder.Services.AddScoped<IInboundMessageStore, PostgresInboundMessageStore>();
 builder.Services.AddScoped<IReplyHandler, ReplyHandler>();
 var scheduleSyncOn = builder.Services.AddScheduleSync(builder.Configuration);
 // The dose reminder job (off without a database).
-builder.Services.AddReminderScheduler(builder.Configuration);
+var schedulerOn = builder.Services.AddReminderScheduler(builder.Configuration);
+var schedulerLockOn = !string.IsNullOrWhiteSpace(builder.Configuration.GetConnectionString("redis"));
 // Sends the DoseMissed and PatientUnwell events from the outbox table to Kafka (off without ConnectionStrings:kafka).
 var outboxOn = builder.Services.AddOutboxPublisher(builder.Configuration);
 
@@ -130,6 +131,11 @@ if (!hasDatabase)
 if (!scheduleSyncOn)
 {
     app.Logger.LogWarning("ConnectionStrings:kafka is not set: schedule changes from Care are NOT received. Run through the AppHost.");
+}
+
+if (schedulerOn && !schedulerLockOn)
+{
+    app.Logger.LogWarning("ConnectionStrings:redis is not set: the scheduler runs WITHOUT a lock, so only ONE Reminder instance may run. Run through the AppHost.");
 }
 
 if (!outboxOn)
