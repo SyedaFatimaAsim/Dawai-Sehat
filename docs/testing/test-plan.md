@@ -315,6 +315,27 @@ Run only these: `dotnet test --filter "Category=Integration"`.
 | CA-145 | Integration | Edit and archive at the same moment | 3 edits and 3 archives in parallel | All 200; the newest event matches the saved row (row lock) | P1 | Passing | PatientEditArchiveTests.EditAndArchiveAtTheSameTime_NeverServerError_AndLastEventMatchesTheSavedRow |
 | CA-146 | Integration | Edit an archived patient | PUT on an archived patient | 200; stays archived; event has IsActive false | P2 | Passing | PatientEditArchiveTests.Edit_ArchivedPatient_KeepsItArchived |
 | CA-147 | Integration | Edit without change | PUT with the same values | 200; no new event | P3 | Passing | PatientEditArchiveTests.Edit_SameValues_WritesNoNewEvent |
+| CA-148 | Integration | Login over the limit | Limit 2 per minute; 3 login calls from one address | 3rd call is 429 with Retry-After and an {error} body | P1 | Passing | RateLimitingTests.Login_OverTheLimit_Gets429WithRetryAfter |
+| CA-149 | Integration | Window passes | Limit 1, window set to 3 seconds (the built-in limiter cannot use TimeProvider), host warmed up first; wait 3.5 s | Second call 429, the call after the wait is not 429 | P1 | Passing | RateLimitingTests.Login_AfterTheWindowPasses_WorksAgain |
+| CA-150 | Safety | Another address has its own bucket | Address A is limited; address B logs in | B is not limited | P1 | Passing | RateLimitingTests.Login_AnotherIp_HasItsOwnBucket |
+| CA-151 | Integration | Signup has its own limit | Signup limit 1; two signups, then a login (login limit off) | Second signup 429; login not 429 | P2 | Passing | RateLimitingTests.Signup_HasItsOwnLimit |
+| CA-152 | Safety | Another caregiver and reads have their own buckets | Writes limit 1 and reads limit 1; two caregivers | Same caregiver's 2nd write 429; other caregiver's write and own first read not limited; 2nd read 429 | P1 | Passing | RateLimitingTests.Writes_AnotherCaregiver_HasItsOwnBucket_AndReadsAreSeparate |
+| CA-153 | Integration | PUT and DELETE count as writes | Writes limit 1; two PUT, two DELETE | Second call 429 | P2 | Passing | RateLimitingTests.Writes_PutAndDeleteAreCountedToo |
+| CA-154 | Safety | Spoofed X-Forwarded-For | No trusted proxy; same connection address, a different X-Forwarded-For each time | Same bucket: second call 429 | P1 | Passing | RateLimitingTests.SpoofedForwardedFor_FromAnUntrustedSource_ChangesNothing |
+| CA-155 | Safety | Trusted proxy header | KnownProxies set; calls from the proxy with two client addresses, and from a stranger with a header | Same client limited, other client not; header from a stranger ignored | P1 | Passing | RateLimitingTests.ForwardedFor_FromATrustedProxy_SeparatesTheClients |
+| CA-156 | Integration | Limit 0 = off | Login limit 0, 20 calls | None is 429 | P1 | Passing | RateLimitingTests.LimitZero_SwitchesThatLimitOff |
+| CA-157 | Integration | Negative number stops the start | Each of the 4 settings set to -1 | Start fails with a message naming the setting | P2 | Passing | RateLimitingTests.NegativeLimit_StopsTheStartWithAClearMessage |
+| CA-158 | Integration | Unreadable proxy address | KnownProxies = not-an-address | Start fails with a message naming ForwardedHeaders:KnownProxies | P2 | Passing | RateLimitingTests.UnreadableProxyAddress_StopsTheStart |
+| CA-159 | Safety | Health and unauthenticated calls | Writes and reads limit 1; repeated /health/live, / and POST /patients without a token | Never 429 | P1 | Passing | RateLimitingTests.HealthAndUnauthenticatedCalls_AreNeverLimited |
+| CA-160 | Safety | 429 never repeats input | Login with an email until limited | Body and headers do not contain the email | P1 | Passing | RateLimitingTests.TheLimitAnswer_DoesNotRepeatTheSubmittedEmail |
+| CA-161 | Safety | Login path spellings share the limit | Limit 1; POST /auth/login, then /auth/login/, /AUTH/LOGIN, /Auth/Login/ | Each of the other spellings is 429 (a trailing slash used to escape the limit) | P1 | Passing | RateLimitingTests.Login_OtherSpellingsOfThePath_ShareTheSameLimit |
+| CA-162 | Safety | Signup path spellings share the limit | Limit 1; POST /auth/signup, then /auth/signup/, /AUTH/SIGNUP | 429 | P1 | Passing | RateLimitingTests.Signup_OtherSpellingsOfThePath_ShareTheSameLimit |
+| CA-163 | Integration | 429 carries the CORS header | Allowed origin; login over the limit with an Origin header | 429 and Access-Control-Allow-Origin = the dashboard | P1 | Passing | RateLimitingTests.LimitedAnswer_ForAnAllowedOrigin_StillCarriesTheCorsHeader |
+| CA-164 | Safety | Preflight never limited | Login bucket empty; 5 OPTIONS preflights | All 204 | P1 | Passing | RateLimitingTests.Preflight_IsNeverLimited |
+| CA-165 | Safety | Several X-Forwarded-For entries | Trusted proxy; entries "fake, real" with other fakes in front | Only the last entry counts: same real client shares a bucket, another real client does not | P1 | Passing | RateLimitingTests.SeveralForwardedForEntries_FromATrustedProxy_UseOnlyTheLastOne |
+| CA-166 | Unit | IPv4 and mapped IPv6 | ClientKey of 203.0.113.9 and ::ffff:203.0.113.9 | Same key, plain IPv4 text | P1 | Passing | RateLimitingTests.ClientKey_IPv4AndItsMappedFormAreTheSameClient |
+| CA-167 | Unit | IPv6 /64 | Two addresses in one /64; one in another /64 | Same key; different key | P1 | Passing | RateLimitingTests.ClientKey_IPv6InTheSame64Network_IsOneClient_AndAnotherNetworkIsAnother |
+| CA-168 | Unit | No address | ClientKey(null) | One shared key | P3 | Passing | RateLimitingTests.ClientKey_WithoutAnAddress_IsOneSharedBucket |
 
 ### 3.4b Dashboard (web/, Vitest)
 
@@ -422,6 +443,8 @@ Run with `npm test` in `web/`. Fake `fetch`, no real Care service.
 | WEB-106 | Web | Unknown item status | Item status "Mystery" | Shown as plain text with the plain `badge` class, no form, no Add button | P3 | Passing | PrescriptionReviewPage.test.tsx: an item status the dashboard does not know is shown as plain text |
 | WEB-107 | Web | Dose rule | 0.25, 0.5, 1, 2.75, 20 / 0, -1, 0.3, 20.25, 21, NaN | Only the first group is valid | P1 | Passing | prescriptionRules.test.ts: accepts only doses Care accepts, in steps of 0.25 |
 | WEB-108 | Web | Same medicine rule | Same name in another case and the times in another order; fewer times; other name | Found only for the first | P1 | Passing | prescriptionRules.test.ts: finds the same medicine by name (any case) and the same set of times, in any order |
+| WEB-109 | Web | 429 message | Login and a list call answer 429 with Retry-After 45, none, 300, 61 | "a moment" (under 60 s or no header), "about 5 minutes", "about 2 minutes"; status 429; no logout | P1 | Passing | api.test.ts: a 429 says how long to wait, from Retry-After; under a minute or no header = a moment; also for login; no logout |
+| WEB-110 | Web | 429 in hours | Retry-After 3600 and 5400 | "about 1 hour", "about 2 hours" | P2 | Passing | api.test.ts: a 429 with a long Retry-After says hours |
 
 ### 3.5 Events and consumers
 

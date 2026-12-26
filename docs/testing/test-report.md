@@ -37,9 +37,9 @@ cd web && npm run e2e                             # end-to-end test, needs the s
 | Area | Tests | Passed | Failed | How it was measured |
 |---|---|---|---|---|
 | Reminder (`tests/DawaiSehat.Reminder.Tests`) | 406 | 406 | 0 | `dotnet test`, 15 Dec 2026 |
-| Care (`tests/DawaiSehat.Care.Tests`) | 373 | 373 | 0 | `dotnet test`, 15 Dec 2026 |
+| Care (`tests/DawaiSehat.Care.Tests`) | 402 | 402 | 0 | `dotnet test`, 23 Dec 2026 (29 new for rate limiting, CA-148 to CA-168) |
 | Prescription (`tests/DawaiSehat.Prescription.Tests`) | 291 (183 fast, 108 Integration) | 291 | 0 | `dotnet test`, 22 Dec 2026 |
-| Dashboard unit tests (`web/`) | 105 | 105 | 0 | `npm test`, 22 Dec 2026 (10 files); 64 of them are new for the Prescriptions screen (WEB-50 to WEB-108) |
+| Dashboard unit tests (`web/`) | 107 | 107 | 0 | `npm test`, 23 Dec 2026 (10 files; WEB-109 and WEB-110 are the 429 message); 64 of them are new for the Prescriptions screen (WEB-50 to WEB-108) |
 | End to end (Playwright) | 7 plan rows (E2E-01, 02, 04, 05, 06, 07 in one spec, plus E2E-08 by script) | all passing | 0 | Run of 12 Dec 2026, about 4.7 minutes. Taken from the test plan; **not re-run for this report** |
 
 Notes:
@@ -61,7 +61,7 @@ The rules are from section 8 of `docs/architecture.md`. Only tests that exist ar
 | If unsure, ask a plain yes/no question | RP-06, RP-07, RP-15 (contradictions are not guessed), RM-37 | None |
 | STOP ends reminders | RM-39, RM-40 (STOP inside a sentence is not STOP), RM-28 and RM-52 (opted-out or inactive patients are not reminded or escalated), RM-41 | No restart after STOP. The full E2E version (SF-05) and the caregiver notice are not built |
 | A caregiver sees only their own data | CA-09, CA-44 (patients and medicines: 404, same body as missing), CA-76, CA-79, CA-81 (alerts, no phone numbers), CA-114 (today view) | RAG, agent and MCP checks do not exist yet |
-| Login security | CA-02, CA-15, CA-16 (no user enumeration), CA-18 (lockout), CA-19, CA-22, CA-24 (algorithm and audience), CA-35 | No rate limiting per IP |
+| Login security | CA-02, CA-15, CA-16 (no user enumeration), CA-18 (lockout), CA-19, CA-22, CA-24 (algorithm and audience), CA-35 | Rate limiting per IP is built (CA-148 to CA-168); counters are per process (one Care instance) |
 | Webhook is authentic | SG-01 to SG-07, WH-05, WH-12, WH-13 (fails closed without secret), WH-16, WH-18, WA-06 | None |
 | No private data in logs | WA-14 to WA-16, WA-18, WA-19, RM-11, RM-15, RM-29, RM-46, RM-55, RM-60, CA-61, CA-67, CA-70 | The plan's SF-04 (mask numbers like `+92300*****01`) is Planned: the code does not mask, it never logs numbers at all |
 | A catalog match is a suggestion; read text is never changed; a different strength is flagged and capped at 0.5 | PX-164 to PX-166, PX-179, PX-186 to PX-194 | The caregiver screen does not exist yet (the confirm step records the decision per item, PX-199 to PX-213) |

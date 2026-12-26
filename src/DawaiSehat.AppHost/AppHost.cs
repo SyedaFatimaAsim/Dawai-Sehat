@@ -32,7 +32,13 @@ builder.AddDotnetProject("reminder", "../DawaiSehat.Reminder/DawaiSehat.Reminder
 // named "http" would clash with the profile one. Check the address in the Aspire dashboard.
 // Care also needs Jwt:SigningKey, which is a secret: set it with `dotnet user-secrets` in src/DawaiSehat.Care.
 // Jwt:Issuer, Jwt:Audience and Jwt:ExpiresMinutes are not secret: they come from appsettings.Development.json.
+// RateLimiting__*__ = 0 switches the Care rate limits off for local runs ONLY: the e2e test and demos sign up and log in many
+// times from one address. appsettings.json keeps the strict production numbers. To try the limits, remove these four lines.
 builder.AddDotnetProject("care", "../DawaiSehat.Care/DawaiSehat.Care.csproj")
+    .WithEnvironment("RateLimiting__Login__PerMinute", "0")
+    .WithEnvironment("RateLimiting__Signup__PerHour", "0")
+    .WithEnvironment("RateLimiting__Writes__PerMinute", "0")
+    .WithEnvironment("RateLimiting__Reads__PerMinute", "0")
     .WithReference(careDb)
     .WithReference(kafka)
     .WaitFor(careDb)

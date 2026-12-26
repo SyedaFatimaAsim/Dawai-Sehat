@@ -46,6 +46,21 @@ Then open http://localhost:5173 and sign up.
 
 The first start downloads Docker images and takes a few minutes. PostgreSQL now runs from the image `pgvector/pgvector:pg17` (PostgreSQL 17 plus the `vector` extension that Prescription needs), so the first start after this change pulls that image. Your existing data volume stays and keeps working (same major version, same data folder). Wait until the Aspire dashboard shows all resources as `Running`.
 
+### Rate limits are off when you run through the AppHost
+
+Care limits login (5 per minute per address), signup (3 per hour per address) and other calls (60 writes and 300 reads per minute per caregiver). The e2e test and the demos sign up and log in many times from one computer, so the AppHost sets all four limits to 0 (= off) for Care in `src/DawaiSehat.AppHost/Program.cs`. Nothing to do for `npm run e2e`.
+
+If you start Care yourself (`dotnet run --project src/DawaiSehat.Care`), the strict defaults apply. Switch them off with environment variables before you start it:
+
+```
+$env:RateLimiting__Login__PerMinute = "0"
+$env:RateLimiting__Signup__PerHour = "0"
+$env:RateLimiting__Writes__PerMinute = "0"
+$env:RateLimiting__Reads__PerMinute = "0"
+```
+
+To see the limit work, set one of them to a small number (for example `RateLimiting__Login__PerMinute = "2"`): the third login in a minute answers 429 and the dashboard says "Too many attempts. Please wait a minute and try again."
+
 ### Where are the services?
 
 Open the Aspire dashboard: http://localhost:15144 (the AppHost prints a link with a login token). The page **Resources** lists every service with its address.
