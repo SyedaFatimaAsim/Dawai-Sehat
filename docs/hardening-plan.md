@@ -12,6 +12,8 @@ Why now: the reminder loop works end to end, but three things are true today tha
 
 ## 1. Rate limiting
 
+**Status: built** (`feature/rate-limiting`). Fatima's decisions replaced the first numbers below: login **5 per minute** per IP (was 10), signup **3 per hour** per IP (was 5); writes 60 per minute and reads 300 per minute per caregiver stay. The prescription upload limit is not part of this PR (Prescription has its own daily cap). What was built: `RateLimitingSetup` (one global limiter that picks the rule per request), `RateLimitingOptions` (config and validation), `ForwardedHeadersSetup` (known proxies only; the middleware is not added at all when both lists are empty, because ASP.NET Core would then trust every sender). The built-in limiter cannot take a `TimeProvider`, so tests that need a window to pass use a 1 second window through the test-only `RateLimitWindowOverride` service. A **fixed window allows up to 2 times the limit around a window edge** (the full limit at the end of one window and again at the start of the next); this is acceptable for login, whose real protection is the account lockout. The client key maps IPv4-mapped IPv6 to IPv4 and keys real IPv6 on the /64 network. Login and signup paths are matched without letter case and with or without a trailing slash (a reviewer found the slash bypass). A limit hit is logged at Information with the policy name only. Tests CA-148 to CA-168, WEB-109, WEB-110.
+
 ### Problem
 No limit on any endpoint. Lockout after 5 failed logins protects one account, but not signup spam, a guessing attack over many accounts, or (later) the prescription upload that costs money per Gemini call.
 
@@ -129,10 +131,10 @@ Fixed `TimeProvider`: rows older than the period are deleted, newer rows stay, u
 
 None of these is on the critical path for the 8 Dec deadline demo (already reached); they matter before real users and before running more than one instance. Prescription (F4) is built first as agreed; these three follow, or earlier if Fatima prefers.
 
-## Decisions needed from Fatima
-- Are the retention periods acceptable (especially 30 days for `inbound_messages`)?
-- Rate-limit numbers: keep the proposal or change?
-- ~~Confirm Postgres advisory lock instead of Redis for the scheduler.~~ Decided: Redis (ADR 003).
+## Decisions (made by Fatima)
+- **Retention periods:** the proposal in part 3 is kept (including 30 days for `inbound_messages`).
+- **Rate-limit numbers:** stricter than the proposal: login 5 per minute, signup 3 per hour (see part 1).
+- **Scheduler lock: Redis** (not the Postgres advisory lock proposed in part 2). Part 2 is written with the advisory lock as the first idea; when part 2 is built it uses Redis for the scheduler lock instead (Redis is then added to the AppHost and `docs/deployment-handoff.md`), and the outbox claim still uses `FOR UPDATE SKIP LOCKED`. With Redis in place, the rate-limit counters could also be shared later; that is not needed while there is one Care instance.
 
 ---
 
@@ -143,4 +145,4 @@ None of these is on the critical path for the 8 Dec deadline demo (already reach
 - **No `ConnectionStrings:redis` = no lock** (single-instance mode as before, one warning at start).
 - **Outbox publishers (Care and Reminder):** the batch is claimed with `SELECT ... FOR UPDATE SKIP LOCKED` in one short transaction (oldest first, batch of 20, attempts counted, the batch stops at the first producer failure, payloads never logged). A crash after Kafka accepted a message but before the commit publishes it again (at-least-once); the readers already skip events they saw. The marks of one batch are now saved together at the end (before: row by row), so such a crash can repeat up to 20 rows instead of 1.
 - **Still one instance only:** the rate limiter counters (per process; they could move to Redis later) and the retention job (not built).
-- **Tests:** RM-102 to RM-113 and CA-148, CA-149 (see `docs/testing/test-plan.md`), including a real Redis container and two schedulers / two publishers on one real database.
+- **Tests:** RM-102 to RM-113 and CA-169, CA-170 (see `docs/testing/test-plan.md`), including a real Redis container and two schedulers / two publishers on one real database.

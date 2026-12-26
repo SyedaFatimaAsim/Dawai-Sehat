@@ -166,4 +166,36 @@ describe("api client", () => {
     expect(resolvePrescriptionBaseUrl("", false)).toBe("http://localhost:5071");
     expect(resolvePrescriptionBaseUrl("https://rx.example.test/", true)).toBe("https://rx.example.test");
   });
+
+  // WEB-109
+  it("a 429 says how long to wait, from Retry-After; under a minute or no header = a moment; also for login; no logout", async () => {
+    const handler = vi.fn();
+    onUnauthorized(handler);
+    const tooMany = (retryAfter?: string) =>
+      new Response(JSON.stringify({ error: "Too many requests." }), {
+        status: 429,
+        headers: retryAfter === undefined ? {} : { "Retry-After": retryAfter },
+      });
+
+    fetchMock.mockResolvedValueOnce(tooMany("45"));
+    await expect(api.login("a@example.test", "pw")).rejects.toThrow("Too many attempts. Please wait a moment and try again.");
+    fetchMock.mockResolvedValueOnce(tooMany());
+    await expect(api.login("a@example.test", "pw")).rejects.toThrow("Please wait a moment and try again.");
+    fetchMock.mockResolvedValueOnce(tooMany("300"));
+    await expect(api.login("a@example.test", "pw")).rejects.toThrow("Too many attempts. Please wait about 5 minutes and try again.");
+    fetchMock.mockResolvedValueOnce(tooMany("61"));
+    await expect(api.listPatients()).rejects.toMatchObject({ status: 429, message: "Too many attempts. Please wait about 2 minutes and try again." });
+
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  // WEB-110
+  it("a 429 with a long Retry-After says hours", async () => {
+    fetchMock.mockResolvedValueOnce(new Response("{}", { status: 429, headers: { "Retry-After": "3600" } }));
+    await expect(api.signup({ name: "A", email: "a@example.test", password: "pw", whatsappNumber: "92XXXXXXXXXX" }))
+      .rejects.toThrow("Too many attempts. Please wait about 1 hour and try again.");
+
+    fetchMock.mockResolvedValueOnce(new Response("{}", { status: 429, headers: { "Retry-After": "5400" } }));
+    await expect(api.listPatients()).rejects.toThrow("Please wait about 2 hours and try again.");
+  });
 });

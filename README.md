@@ -155,7 +155,7 @@ Not built yet:
 - **Gateway (YARP).** The dashboard calls Care directly.
 - **More than one instance.** The Reminder scheduler lock (Redis) and the outbox claim (`SKIP LOCKED`) make several Reminder and Care instances safe for reminders and events, but this was only tested with two schedulers or publishers in one test, not with real parallel deployments. Without `ConnectionStrings:redis` run ONE Reminder instance. If Redis is down the scheduler still runs (fail-open), so a reminder can rarely be sent twice. The rate-limit counters are still per process.
 - **Voice notes.** A voice message is stored and ignored.
-- **Rate limiting** on login and signup. Only account lockout (5 failures) exists.
+- **Rate limiting in Prescription and Reminder.** Care has it (login 5 per minute and signup 3 per hour per address, writes 60 and reads 300 per minute per caregiver); the counters are in memory, so only one Care instance is supported, and behind a load balancer `ForwardedHeaders__KnownProxies` must be set (see `docs/deployment-handoff.md`). Prescription has its own daily upload cap only.
 - **Patients are archived, not deleted.** A caregiver can edit name, language and time zone and archive or restore a patient, but cannot change the WhatsApp number or delete a patient for good. An archived patient keeps its number, so the number cannot be used for a new patient.
   - Restore does not reverse STOP: an opted-out patient stays opted out. An archived patient's number stays reserved and there is no way to release it yet.
   - Archive ordering relies on `OccurredAt` from one Care instance and clock (Reminder ignores an older event). Medicines can still be deleted for an archived patient.

@@ -131,15 +131,15 @@ Built in more than 30 small pull requests, one task per branch. For each task: a
 11. **What did you do about prompt injection / hallucination?** No tools for the model, strict output validation and clamping, candidates-only selection, unreadable fields stay empty, caregiver confirms.
 12. **How do you test without Meta or Gemini?** Fakes and stub handlers; one manual real run per provider.
 13. **What would break with two instances?** The scheduler (double sends), outbox publishers (double publish). Fixes: advisory lock and `FOR UPDATE SKIP LOCKED`; written in the hardening plan.
-14. **Rate limiting?** Not built; planned with the built-in ASP.NET limiter, per IP for login and per caregiver for writes; the client IP behind a load balancer needs forwarded headers or everyone shares a bucket.
+14. **Rate limiting?** Built in Care (CA-148 to CA-160) with the built-in ASP.NET limiter, per IP for login and per caregiver for writes; the client IP behind a load balancer needs forwarded headers or everyone shares a bucket.
 15. **How do you handle secrets?** User-secrets locally, environment variables in production; a start-up check refuses weak keys.
 16. **What was the hardest bug?** Pick one: the stale Missed alert after restore (found by review), the CORS PUT bug (only a browser test sees it), the `\r` in copied secrets (`FormatException`), a Docker volume left in a bad state.
-17. **What would you do next?** Finish prescription upload and matching, add rate limiting, advisory lock, retention cleanup, STOP restart, Urdu STOP words, and a gateway.
+17. **What would you do next?** Finish prescription upload and matching, add a Redis scheduler lock, retention cleanup, STOP restart, Urdu STOP words, and a gateway.
 18. **What are the limits?** Section 12.
 
 ## 12. Honest limits (say them before they are asked)
 
-No Redis or advisory lock (single instance only); no rate limiting; outbox and `processed_events` never cleaned; STOP is English only and has no restart path; a reply after Missed is not linked to that dose; a dose whose first reminder never went out stays Pending; Care alert retry gives up after 5 attempts; voice notes are stored and ignored; no gateway; the Prescriptions screen is only unit-tested, with no browser test (matching is built, its real accuracy is unmeasured); the catalog is not medically reviewed; Gemini accuracy on real handwriting is untested; real Meta was verified by one manual run; deployment is done by the owner. Naming these shows judgement.
+No Redis scheduler lock (single instance only); rate limiting only in Care and in memory (one instance); outbox and `processed_events` never cleaned; STOP is English only and has no restart path; a reply after Missed is not linked to that dose; a dose whose first reminder never went out stays Pending; Care alert retry gives up after 5 attempts; voice notes are stored and ignored; no gateway; the Prescriptions screen is only unit-tested, with no browser test (matching is built, its real accuracy is unmeasured); the catalog is not medically reviewed; Gemini accuracy on real handwriting is untested; real Meta was verified by one manual run; deployment is done by the owner. Naming these shows judgement.
 
 ## 13. Where to look in the code (open these before the interview)
 

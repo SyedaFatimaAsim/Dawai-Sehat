@@ -40,6 +40,11 @@ builder.Host.ConfigureServices((context, _) =>
     // Same reason as the Jwt check: with WhatsApp:UseFake=false a missing Meta setting must fail inside Build().
     var whatsapp = context.Configuration.GetSection("WhatsApp").Get<WhatsappOptions>() ?? new WhatsappOptions();
     if (WhatsappOptions.Validate(whatsapp) is { } whatsappError) throw new InvalidOperationException(whatsappError);
+
+    // Same reason: a negative rate-limit number or an unreadable proxy address must stop the start with a clear message.
+    var limits = context.Configuration.GetSection(RateLimitingOptions.SectionName).Get<RateLimitingOptions>() ?? new RateLimitingOptions();
+    if (RateLimitingOptions.Validate(limits) is { } limitError) throw new InvalidOperationException(limitError);
+    if (ForwardedHeadersSetup.IsConfigured(context.Configuration)) ForwardedHeadersSetup.BuildOptions(context.Configuration);
 });
 builder.Services.AddSingleton<IValidateOptions<JwtOptions>, JwtOptionsValidator>(); // the rules, with a clear message
 builder.Services.AddSingleton<JwtTokenFactory>();
@@ -90,6 +95,7 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
         };
     });
 builder.Services.AddAuthorization();
+builder.Services.AddCareRateLimiting(); // fixed-window limits; the numbers are in the RateLimiting section
 
 // The outbox publisher sends saved events to Kafka. Without ConnectionStrings:kafka it stays off and the app still runs.
 var publisherOn = builder.Services.AddOutboxPublisher(builder.Configuration);
@@ -107,6 +113,13 @@ if (app.Environment.IsDevelopment())
 
 app.MapDefaultEndpoints(); // /health/live and /health/ready always; /health and /alive in Development (see ServiceDefaults)
 
+// Real client address behind the load balancer, from X-Forwarded-For, but only from configured proxies. First, so the
+// rate limiter sees the real address. Not added at all without a configured proxy (an empty list would trust everyone).
+if (ForwardedHeadersSetup.IsConfigured(app.Configuration))
+{
+    app.UseForwardedHeaders(ForwardedHeadersSetup.BuildOptions(app.Configuration));
+}
+
 // CORS only when origins are configured. Before UseHttpsRedirection and authentication: a browser preflight (OPTIONS)
 // carries no token and must be answered before the token check, and must not be redirected.
 if (CorsSetup.AllowedOrigins(app.Configuration).Length > 0)
@@ -116,6 +129,7 @@ if (CorsSetup.AllowedOrigins(app.Configuration).Length > 0)
 
 app.UseHttpsRedirection();
 app.UseAuthentication();
+app.UseRateLimiter(); // after authentication: the caregiver id (JWT sub) is known; login and signup are limited by IP
 app.UseAuthorization();
 
 app.MapGet("/", () => "Dawai Sehat Care is running");
@@ -140,6 +154,12 @@ if (!publisherOn)
 if (!alertsOn)
 {
     app.Logger.LogWarning("ConnectionStrings:kafka is not set: missed-dose and unwell events from Reminder are NOT received, so no caregiver alerts are made. Run through the AppHost.");
+}
+
+// Behind the load balancer without a known proxy every user would share one login bucket (see docs/deployment-handoff.md).
+if (app.Environment.IsProduction() && !ForwardedHeadersSetup.IsConfigured(app.Configuration))
+{
+    app.Logger.LogWarning("ForwardedHeaders:KnownProxies and KnownNetworks are both empty: the client address is the direct caller. Behind a load balancer all users then share one login and signup limit. Set the balancer's address.");
 }
 
 if (!hasDatabase)

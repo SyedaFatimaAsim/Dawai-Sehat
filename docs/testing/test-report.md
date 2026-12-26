@@ -38,9 +38,9 @@ cd web && npm run e2e                             # end-to-end test, needs the s
 | Area | Tests | Passed | Failed | How it was measured |
 |---|---|---|---|---|
 | Reminder (`tests/DawaiSehat.Reminder.Tests`) | 420 | 420 | 0 | `dotnet test`, 26 Dec 2026 (14 new: scheduler lock, Redis lock, two schedulers, two publishers) |
-| Care (`tests/DawaiSehat.Care.Tests`) | 375 | 375 | 0 | `dotnet test`, 26 Dec 2026 (2 new: two outbox publishers) |
+| Care (`tests/DawaiSehat.Care.Tests`) | 404 | 404 | 0 | `dotnet test`: 402 after rate limiting (23 Dec 2026) plus 2 new for two outbox publishers (CA-169, CA-170), counted from the test lists, rerun before merge |
 | Prescription (`tests/DawaiSehat.Prescription.Tests`) | 291 (183 fast, 108 Integration) | 291 | 0 | `dotnet test`, 22 Dec 2026 |
-| Dashboard unit tests (`web/`) | 105 | 105 | 0 | `npm test`, 22 Dec 2026 (10 files); 64 of them are new for the Prescriptions screen (WEB-50 to WEB-108) |
+| Dashboard unit tests (`web/`) | 107 | 107 | 0 | `npm test`, 23 Dec 2026 (10 files; WEB-109 and WEB-110 are the 429 message); 64 of them are new for the Prescriptions screen (WEB-50 to WEB-108) |
 | End to end (Playwright) | 7 plan rows (E2E-01, 02, 04, 05, 06, 07 in one spec, plus E2E-08 by script) | all passing | 0 | Run of 12 Dec 2026, about 4.7 minutes. Taken from the test plan; **not re-run for this report** |
 
 Notes:
@@ -62,14 +62,14 @@ The rules are from section 8 of `docs/architecture.md`. Only tests that exist ar
 | If unsure, ask a plain yes/no question | RP-06, RP-07, RP-15 (contradictions are not guessed), RM-37 | None |
 | STOP ends reminders | RM-39, RM-40 (STOP inside a sentence is not STOP), RM-28 and RM-52 (opted-out or inactive patients are not reminded or escalated), RM-41 | No restart after STOP. The full E2E version (SF-05) and the caregiver notice are not built |
 | A caregiver sees only their own data | CA-09, CA-44 (patients and medicines: 404, same body as missing), CA-76, CA-79, CA-81 (alerts, no phone numbers), CA-114 (today view) | RAG, agent and MCP checks do not exist yet |
-| Login security | CA-02, CA-15, CA-16 (no user enumeration), CA-18 (lockout), CA-19, CA-22, CA-24 (algorithm and audience), CA-35 | No rate limiting per IP |
+| Login security | CA-02, CA-15, CA-16 (no user enumeration), CA-18 (lockout), CA-19, CA-22, CA-24 (algorithm and audience), CA-35 | Rate limiting per IP is built (CA-148 to CA-168); counters are per process (one Care instance) |
 | Webhook is authentic | SG-01 to SG-07, WH-05, WH-12, WH-13 (fails closed without secret), WH-16, WH-18, WA-06 | None |
 | No private data in logs | WA-14 to WA-16, WA-18, WA-19, RM-11, RM-15, RM-29, RM-46, RM-55, RM-60, CA-61, CA-67, CA-70 | The plan's SF-04 (mask numbers like `+92300*****01`) is Planned: the code does not mask, it never logs numbers at all |
 | A catalog match is a suggestion; read text is never changed; a different strength is flagged and capped at 0.5 | PX-164 to PX-166, PX-179, PX-186 to PX-194 | The caregiver screen does not exist yet (the confirm step records the decision per item, PX-199 to PX-213) |
 | The AI may only choose among retrieved catalog rows | PX-173, PX-181 | Prompt injection on a real photo (SF-03) Planned |
 | Message text is data, not an instruction | RP-10 (instruction-like text gives UNKNOWN) | SF-02 and SF-03 (E2E and prescription) Planned |
 | Duplicate deliveries do nothing twice | WH-08, WH-15, DB-04, RM-03, RM-16, RM-34, RM-35, RM-50, RM-73, CA-66, CA-123 | None |
-| Outbox: change and event together | CA-31, CA-55, CA-57, CA-63, RM-57 to RM-61, RM-112, RM-113, CA-148, CA-149 | Kafka itself is faked in these tests |
+| Outbox: change and event together | CA-31, CA-55, CA-57, CA-63, RM-57 to RM-61, RM-112, RM-113, CA-169, CA-170 | Kafka itself is faked in these tests |
 | Times in UTC, shown in Asia/Karachi | DB-06, DS-06, RM-20 to RM-23, CA-42, CA-105, CA-116, WEB-14 | None |
 | Runs without secrets and without Meta | WA-01, WA-02, WA-07, CA-83 to CA-85, CA-17, WA-20 (manual send endpoints hidden in production) | None |
 | A medicine is active only after the caregiver confirms (prescription draft) | The confirm step only records item statuses and the confirmation (PX-199 to PX-213); it creates no medicine, so a draft is never active. Adding the medicine to Care is the dashboard screen, not built | RX-07 and E2E-03 Planned |
@@ -91,7 +91,7 @@ Both open cases touch Docker and timing, so a machine under load is the first su
 - **A real phone.** No test on a real device. The Roman Urdu texts (`ReplyTexts.cs`) are marked for the owner to review and were not tried with a real elderly user.
 - **Voice notes.** Voice messages are only stored (WH-14, RM-44). Understanding them is not built.
 - **Load and performance.** No load test. The scheduler handles patients one after another, and the hand-off notes say so.
-- **Several instances.** Two schedulers (with a fake lock) and two outbox publishers on one real database are tested (RM-107, RM-112, RM-113, CA-148, CA-149), and the Redis lock alone against a real Redis (RM-108 to RM-110). Not tested: two real Reminder processes with a real Redis and a real Redis outage under load; the rate limiter counters stay per process.
+- **Several instances.** Two schedulers (with a fake lock) and two outbox publishers on one real database are tested (RM-107, RM-112, RM-113, CA-169, CA-170), and the Redis lock alone against a real Redis (RM-108 to RM-110). Not tested: two real Reminder processes with a real Redis and a real Redis outage under load; the rate limiter counters stay per process.
 - **Real Kafka in .NET tests.** The broker is faked. Only the end-to-end run uses a real one.
 - **Security scanning.** No penetration test, dependency scan or static analysis tool beyond the code reviews done for each pull request.
 - **Browsers other than Chromium** and real phones for the dashboard (the layout was checked at 390x844 in Chromium).
