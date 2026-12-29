@@ -85,7 +85,7 @@ public class ReminderSchedulerTests(PostgresFixture postgres)
 
             var linesBefore = logger.Count;
             var scheduler = new ReminderScheduler(provider.GetRequiredService<IServiceScopeFactory>(), clock,
-                Microsoft.Extensions.Options.Options.Create(SchedulerOptions), logger);
+                Microsoft.Extensions.Options.Options.Create(SchedulerOptions), new NoSchedulerLock(), logger);
             var result = await scheduler.RunOnceAsync(CancellationToken.None);
 
             // Only the lines of this run: an earlier run in the same test may have logged an expected failure.
@@ -1021,7 +1021,7 @@ public class ReminderSchedulerTests(PostgresFixture postgres)
         using var provider = services.BuildServiceProvider();
 
         var scheduler = new ReminderScheduler(provider.GetRequiredService<IServiceScopeFactory>(), h.Clock,
-            Options.Create(new ReminderSchedulerOptions()), h.Log);
+            Options.Create(new ReminderSchedulerOptions()), new NoSchedulerLock(), h.Log);
         var result = await scheduler.RunOnceAsync(CancellationToken.None);
         result.Failed.Should().Be(expectedFailures, h.Log.AllText);
     }

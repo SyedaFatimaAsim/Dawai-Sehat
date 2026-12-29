@@ -108,7 +108,8 @@ public class DoseEventStore(ReminderDbContext db, TimeProvider clock)
     /// <summary>
     /// Called AFTER the second reminder was sent. "WHERE reminders_sent = 1" does NOT make a racing send safe: two ticks
     /// that run at the same moment would both send the message, and only the count stays at 2. This is safe only because
-    /// there is a single Reminder instance and ticks run one after the other (a Redis lock is the follow-up).
+    /// the Redis scheduler lock lets only one tick run at a time. If the lock expires mid-tick or Redis fails open (ADR 003), two ticks can overlap
+    /// and a patient can get a duplicate WhatsApp message (the dose row itself is never duplicated).
     /// If the send failed this is not called, reminders_sent stays 1 and the next tick tries again (inside the grace).
     /// </summary>
     public Task MarkSecondReminderSentAsync(Guid doseId, CancellationToken cancellationToken)

@@ -1,6 +1,6 @@
 # Hardening plan: rate limiting, single-instance limits, data cleanup
 
-Status: **part 1 (rate limiting in Care) is built; parts 2 and 3 are plans only.** Each of the three parts becomes its own small pull request (order at the end). This page is written so the choices can be explained: for each part there is the problem, the options, the choice and why, the tests and the risks.
+Status: **part 1 (rate limiting) and part 2 (single-instance safety) are built; part 3 (retention) is a plan only.** Each of the three parts becomes its own small pull request (order at the end). This page is written so the choices can be explained: for each part there is the problem, the options, the choice and why, the tests and the risks.
 
 Why now: the reminder loop works end to end, but three things are true today that would hurt in production (see "Known limits" in `README.md`):
 
@@ -60,18 +60,18 @@ Today exactly one instance of Care and one of Reminder must run. Which parts bre
 
 | Part | With 2 instances today | Fix |
 |---|---|---|
-| Reminder `ReminderScheduler` tick | both instances find the same due dose. The unique index on `dose_events (patient_id, scheduled_at)` stops a duplicate row, but both may still try to send the reminder | **A. Postgres advisory lock** per tick |
+| Reminder `ReminderScheduler` tick | both instances find the same due dose. The unique index on `dose_events (patient_id, scheduled_at)` stops a duplicate row, but both may still try to send the reminder | **A. Redis lock** around the whole tick (changed from a Postgres advisory lock, see below and ADR 003) |
 | Reminder and Care `OutboxPublisher` | both read the same unsent rows and publish them twice | **B. `FOR UPDATE SKIP LOCKED`** when claiming a batch |
 | Care `AlertRetryService` | each attempt is already claimed in the database first | nothing to do |
 | Kafka consumers (Care and Reminder) | consumer groups give each partition to one member | nothing to do (idempotent handlers already exist) |
 | Rate limiter counters | per instance | only with Redis (option C) |
 
 ### Options for the scheduler lock
-- **A. Postgres advisory lock (chosen).** At the start of a tick: `SELECT pg_try_advisory_lock(<fixed key>)`. If it returns false another instance runs this tick, so skip it. Release at the end (or let the connection close). No new technology, works with the database we already have, survives a crashed instance (the lock goes away when its connection ends).
-- B. Redis lock (the original idea in `docs/architecture.md` section 4). Also fine, but adds Redis only for this one job. Redis stays an option, mainly for shared rate limiting.
+- **A (original plan, NOT chosen). Postgres advisory lock.** At the start of a tick: `SELECT pg_try_advisory_lock(<fixed key>)`. If it returns false another instance runs this tick, so skip it. Release at the end (or let the connection close). No new technology, works with the database we already have, survives a crashed instance (the lock goes away when its connection ends).
+- **B. Redis lock (CHOSEN by Fatima, built).** It is in the product plan (`docs/architecture.md` section 4), can later share rate-limit counters, and expires by itself if an instance dies. See `docs/decisions/003-redis-scheduler-lock.md`.
 - C. Leader election in Aspire/Kubernetes. Too much for this project.
 
-The architecture document will get one line: "scheduler lock = Postgres advisory lock; Redis is optional".
+The architecture document says: scheduler lock = Redis lock around the whole tick, fail-open (ADR 003).
 
 ### Outbox claim
 Change the publisher query to claim rows inside a short transaction:
@@ -135,3 +135,14 @@ None of these is on the critical path for the 8 Dec deadline demo (already reach
 - **Retention periods:** the proposal in part 3 is kept (including 30 days for `inbound_messages`).
 - **Rate-limit numbers:** stricter than the proposal: login 5 per minute, signup 3 per hour (see part 1).
 - **Scheduler lock: Redis** (not the Postgres advisory lock proposed in part 2). Part 2 is written with the advisory lock as the first idea; when part 2 is built it uses Redis for the scheduler lock instead (Redis is then added to the AppHost and `docs/deployment-handoff.md`), and the outbox claim still uses `FOR UPDATE SKIP LOCKED`. With Redis in place, the rate-limit counters could also be shared later; that is not needed while there is one Care instance.
+
+---
+
+## Part 2 as built (single-instance safety, branch `feature/single-instance-safety`)
+
+- **Scheduler lock = Redis** (`ISchedulerLock`, `RedisSchedulerLock`, `NoSchedulerLock` in `Features/SendReminders/`). `SET key token NX PX ttl`, release by a Lua compare-and-delete (only the owner token deletes). The whole tick runs only while the lock is held, for at most 80% of the time to live (a linked cancellation token; one Warning when a tick is cut, the unfinished doses stay Pending and the next tick continues inside the grace window). A tick whose lock is held by another instance is skipped with a debug log; after 3 such ticks in a row one Warning. Time to live `Reminder:LockSeconds` (default 60, minimum 10). The key is `dawaisehat:<environment>:reminder:scheduler-lock`.
+- **Fail-open decision:** if Redis is configured but cannot be reached (error, or the 2 second command timeout), the scheduler runs the tick anyway (first failure Warning, repeats Debug, one Information when Redis is back). Reason: a missed medicine reminder is worse than a possible duplicate message. **The unique index on `dose_events` only prevents a duplicate dose ROW, not a duplicate WhatsApp message**: if Redis fails open or the lock expires mid-tick with several instances running, a reminder can be sent twice. Redis is therefore NOT part of `/health/ready`.
+- **No `ConnectionStrings:redis` = no lock** (one warning at start): run ONE Reminder instance. A malformed connection string stops the app at start.
+- **Outbox publishers (Care and Reminder):** the batch is claimed with `SELECT ... FOR UPDATE SKIP LOCKED` in one transaction (oldest first, batch of 20, attempts counted, the batch stops at the first producer failure, payloads never logged). The Kafka producers now give up after 15 s (`MessageTimeoutMs`), so a down Kafka holds the row locks for about 15 s, not 5 minutes. A crash after Kafka accepted a message but before the commit publishes the **whole batch (up to 20 events) again**, and the attempt counts of that batch roll back; the readers skip events they saw. Order across instances is not guaranteed; the readers cope (Reminder ignores an older snapshot: RM-100, RM-122; Care lets Taken beat Missed: CA-121).
+- **Still one instance only:** the rate limiter counters (per process) and the retention job (not built).
+- **Tests:** RM-102 to RM-122 and CA-169 to CA-171 (see `docs/testing/test-plan.md`), including a real Redis container and two schedulers / two publishers on one real database.

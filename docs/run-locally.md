@@ -5,7 +5,7 @@ This page shows how to start the whole app (Care, Reminder, Kafka, PostgreSQL an
 ## 1. What you need
 
 - .NET 10 SDK (`dotnet --version` shows `10.x`)
-- Docker Desktop, **running** (PostgreSQL and Kafka start in Docker)
+- Docker Desktop, **running** (PostgreSQL, Kafka and Redis start in Docker)
 - Node 24 and npm (`node -v`)
 - git
 - About 5 GB of free disk space (Docker images, the database volume, the browser for the e2e test)
@@ -45,6 +45,8 @@ npm run dev
 Then open http://localhost:5173 and sign up.
 
 The first start downloads Docker images and takes a few minutes. PostgreSQL now runs from the image `pgvector/pgvector:pg17` (PostgreSQL 17 plus the `vector` extension that Prescription needs), so the first start after this change pulls that image. Your existing data volume stays and keeps working (same major version, same data folder). Wait until the Aspire dashboard shows all resources as `Running`.
+
+Redis also starts with the AppHost (one more container, image `redis`, no data volume). Reminder uses it only for the scheduler lock, which lets several Reminder instances run without sending a reminder twice (`docs/decisions/003-redis-scheduler-lock.md`). You do not need to do anything. If Redis is slow to start or stopped, Reminder still sends reminders: it logs the warning "Scheduler lock unavailable, running the tick without it" and runs the tick anyway.
 
 ### Rate limits are off when you run through the AppHost
 

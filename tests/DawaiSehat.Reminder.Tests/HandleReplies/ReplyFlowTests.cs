@@ -675,7 +675,7 @@ public class ReplyFlowTests(PostgresFixture postgres) : IAsyncLifetime
         using var provider = services.BuildServiceProvider();
 
         var scheduler = new ReminderScheduler(provider.GetRequiredService<IServiceScopeFactory>(), clock,
-            Options.Create(new ReminderSchedulerOptions()), Microsoft.Extensions.Logging.Abstractions.NullLogger<ReminderScheduler>.Instance);
+            Options.Create(new ReminderSchedulerOptions()), new NoSchedulerLock(), Microsoft.Extensions.Logging.Abstractions.NullLogger<ReminderScheduler>.Instance);
         var result = await scheduler.RunOnceAsync(CancellationToken.None);
         result.Failed.Should().Be(0);
     }
