@@ -8,7 +8,7 @@ using Microsoft.Extensions.Logging;
 
 namespace DawaiSehat.Care.Tests.Outbox;
 
-// Test plan: CA-58 to CA-61 and CA-148, CA-149 (CA-62 is in OutboxRegistrationTests). The publisher is tested with a fake producer: no Kafka is needed. The outbox rows
+// Test plan: CA-58 to CA-61 and CA-169, CA-170 (CA-62 is in OutboxRegistrationTests). The publisher is tested with a fake producer: no Kafka is needed. The outbox rows
 // are real (PostgreSQL via Testcontainers, Docker must be running).
 [Collection("postgres")]
 [Trait("Category", "Integration")]
@@ -152,7 +152,7 @@ public sealed class OutboxPublisherTests(PostgresFixture postgres) : IAsyncLifet
         logger.Messages.Should().NotContain(m => m.Contains("Secret Patient Name") || m.Contains("care.patients"));
     }
 
-    [Fact] // CA-148
+    [Fact] // CA-169
     public async Task TwoPublishers_AtTheSameTime_PublishEveryRowExactlyOnce()
     {
         await AddRows(60);
@@ -172,7 +172,7 @@ public sealed class OutboxPublisherTests(PostgresFixture postgres) : IAsyncLifet
         (await Rows()).Values.Should().OnlyContain(r => r.SentAt != null && r.Attempts == 1);
     }
 
-    [Fact] // CA-149
+    [Fact] // CA-170
     public async Task WhileOnePublisherHoldsTheRows_TheOtherSkipsThem_AndNothingIsSentTwice()
     {
         await AddRows(3);

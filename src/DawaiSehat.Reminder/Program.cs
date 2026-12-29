@@ -40,8 +40,9 @@ builder.Services.AddScoped<IInboundMessageStore, PostgresInboundMessageStore>();
 builder.Services.AddScoped<IReplyHandler, ReplyHandler>();
 var scheduleSyncOn = builder.Services.AddScheduleSync(builder.Configuration);
 // The dose reminder job (off without a database).
+// The scheduler lock (Redis) must be registered before the scheduler. A malformed ConnectionStrings:redis stops the app here.
+var schedulerLockOn = builder.Services.AddSchedulerLock(builder.Configuration);
 var schedulerOn = builder.Services.AddReminderScheduler(builder.Configuration);
-var schedulerLockOn = !string.IsNullOrWhiteSpace(builder.Configuration.GetConnectionString("redis"));
 // Sends the DoseMissed and PatientUnwell events from the outbox table to Kafka (off without ConnectionStrings:kafka).
 var outboxOn = builder.Services.AddOutboxPublisher(builder.Configuration);
 

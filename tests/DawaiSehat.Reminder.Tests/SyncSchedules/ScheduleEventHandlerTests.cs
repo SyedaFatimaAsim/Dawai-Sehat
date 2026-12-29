@@ -293,6 +293,22 @@ public class ScheduleEventHandlerTests(PostgresFixture postgres)
         (await db.Patients.AsNoTracking().SingleAsync()).IsActive.Should().BeFalse();
     }
 
+    [Fact] // RM-122
+    public async Task Patient_RestoreArrivingBeforeTheOlderArchive_IsHandledInTimeOrder_PatientStaysActive()
+    {
+        // Two outbox publishers (SKIP LOCKED) can deliver an archive then restore pair in the other order.
+        var cs = await postgres.CreateMigratedDatabaseAsync();
+        await HandlePatient(cs, Patient(PatientA, T0));
+        var restore = await HandlePatient(cs, Patient(PatientA, T0.AddMinutes(2), isActive: true));
+
+        var lateArchive = await HandlePatient(cs, Patient(PatientA, T0.AddMinutes(1), isActive: false));
+
+        restore.Should().Be(HandleResult.Applied);
+        lateArchive.Should().Be(HandleResult.Stale);
+        await using var db = PostgresFixture.CreateContext(cs);
+        (await db.Patients.AsNoTracking().SingleAsync()).IsActive.Should().BeTrue();
+    }
+
     [Fact] // RM-101
     public async Task Patient_TwoEventsWithTheSameOccurredAt_BothApplyAndTheLastToArriveWins()
     {

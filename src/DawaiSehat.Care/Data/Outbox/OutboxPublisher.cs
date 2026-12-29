@@ -50,8 +50,10 @@ public sealed class OutboxPublisher(
     ///
     /// Several instances: the rows are claimed with SELECT ... FOR UPDATE SKIP LOCKED inside one short transaction. A second
     /// instance does not wait and does not take the same rows: it skips rows that are locked and takes the next ones.
-    /// The locks end with the commit. Trade-off (at-least-once): if the app crashes after Kafka accepted a message but before
-    /// the commit, the transaction is rolled back and the row is published AGAIN. The reader skips events it already saw (EventId).
+    /// The locks end with the commit and are "short" only because the producer gives up after 15 s (MessageTimeoutMs). Trade-off
+    /// (at-least-once): if the app crashes after Kafka accepted a message but before
+    /// the commit, the transaction is rolled back and up to 20 events (the whole batch) are published AGAIN, and the attempt counts of
+    /// that batch roll back too. The reader skips events it already saw (EventId).
     /// With SKIP LOCKED two instances may also publish events of one patient in the other order; the readers handle this
     /// (Reminder ignores an older snapshot, Care's dose status lets Taken beat Missed).
     /// </summary>
@@ -83,7 +85,8 @@ public sealed class OutboxPublisher(
             }
             catch (Exception e)
             {
-                // Keep the row unsent (the attempt is counted) and STOP: sending later rows first would break the order.
+                // Keep the row unsent (the attempt is counted) and STOP the batch: the rest waits for the next poll. (With several instances the
+                // order across instances is not guaranteed anyway; the readers cope, see the summary above.)
                 // Never log the payload: it holds patient data.
                 await CommitAsync(db, transaction);
                 logger.LogWarning("Outbox event {EventId} not sent (attempt {Attempts}): {Reason}",

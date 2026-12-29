@@ -26,9 +26,9 @@ public readonly record struct TickResult(int Sent, int Failed, int Missed = 0)
 /// - Follow-up (EscalatePatientAsync): one second reminder after SecondReminderAfterMinutes without an answer, then Missed (and a
 ///   DoseMissed outbox event in the same transaction) after MissedAfterSecondMinutes. Opted-out and inactive patients are never escalated.
     ///   After downtime a second reminder is sent only within EscalationGraceMinutes (10) of its due time; a later dose goes to Missed without a message.
-/// - Several instances: the whole tick runs only while the Redis lock is held (ISchedulerLock, ADR 003). If Redis cannot be reached the tick
-///   runs anyway (fail-open): a missed medicine reminder is worse than a rare duplicate message, and the unique index on dose_events still
-///   prevents duplicate dose rows.
+/// - Several instances: the whole tick runs only while the Redis lock is held (ISchedulerLock, ADR 003), for at most 80% of its time to live.
+///   If Redis cannot be reached the tick runs anyway (fail-open): a missed medicine reminder is worse than a possible duplicate message. The unique index on dose_events only
+///   prevents a duplicate dose ROW, NOT a duplicate WhatsApp message: if the lock expires mid-tick or Redis fails open, a patient can get one reminder twice.
 /// - Logs only counts, patient ids and dose ids. Never numbers, names or medicine names.
 /// </summary>
 public class ReminderScheduler(
@@ -74,16 +74,31 @@ public class ReminderScheduler(
         }
     }
 
+    /// <summary>The tick may use this share of the lock time to live; the rest is a safety margin before the lock can expire.</summary>
+    public const double TickBudgetShare = 0.8;
+
+    /// <summary>After this many ticks in a row with the lock held by someone else, one Warning is logged (once per streak).</summary>
+    public const int HeldWarningAfterTicks = 3;
+
+    private int _heldInARow;
+    private bool _lockServiceFailing;
+
     /// <summary>
     /// One look at the clock: send every reminder that is due now. Public so tests can run a single tick.
     /// Returns how many reminders were sent and how many doses or patients failed (also skipped bad data).
+    ///
+    /// The whole tick runs only while the lock is held, and for at most <see cref="TickBudgetShare"/> of its time to live, so a slow
+    /// Meta call cannot outlive the lock. When the budget ends the tick stops at the next database call (a send already started
+    /// is not interrupted, the Meta client has its own 10 s timeout); doses not handled yet stay Pending with reminders_sent 0 and
+    /// the next tick handles them while they are still inside the 10 minute grace window.
     /// </summary>
     public async Task<TickResult> RunOnceAsync(CancellationToken cancellationToken)
     {
         IAsyncDisposable? handle;
+        var lockTimeToLive = TimeSpan.FromSeconds(options.Value.LockSeconds);
         try
         {
-            handle = await schedulerLock.TryAcquireAsync(TimeSpan.FromSeconds(options.Value.LockSeconds), cancellationToken);
+            handle = await schedulerLock.TryAcquireAsync(lockTimeToLive, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -92,21 +107,51 @@ public class ReminderScheduler(
         catch (Exception ex)
         {
             // Fail-open (ADR 003): when the lock service cannot be asked, the tick still runs. A missed medicine reminder is worse
-            // than a rare duplicate message. Error type only; the lock key and the message hold nothing private but are not needed.
-            logger.LogWarning("Scheduler lock unavailable, running the tick without it: {ErrorType}", ex.GetType().Name);
+            // than a possible duplicate WhatsApp message (the unique index on dose_events only prevents a duplicate dose ROW).
+            // First failure Warning, repeated failures Debug (no warning every 30 s during an outage).
+            if (!_lockServiceFailing)
+                logger.LogWarning("Scheduler lock unavailable, running the tick without it: {ErrorType}", ex.GetType().Name);
+            else
+                logger.LogDebug("Scheduler lock still unavailable: {ErrorType}", ex.GetType().Name);
+            _lockServiceFailing = true;
+            _heldInARow = 0;
             return await RunTickAsync(cancellationToken);
+        }
+
+        if (_lockServiceFailing)
+        {
+            _lockServiceFailing = false;
+            logger.LogInformation("Scheduler lock is available again");
         }
 
         if (handle is null)
         {
-            // Another instance runs this tick. Normal with several instances, so no warning.
-            logger.LogDebug("Scheduler tick skipped: another instance holds the lock");
+            // Another instance runs this tick. Normal with several instances, so Debug. One Warning when it lasts: after a restart
+            // or a SET that timed out, our own old lock may stay until its time to live ends (about two ticks).
+            _heldInARow++;
+            if (_heldInARow == HeldWarningAfterTicks)
+                logger.LogWarning("Scheduler lock held by another instance for {Ticks} ticks in a row", _heldInARow);
+            else
+                logger.LogDebug("Scheduler tick skipped: another instance holds the lock");
             return new TickResult(0, 0);
         }
 
+        _heldInARow = 0;
         try
         {
-            return await RunTickAsync(cancellationToken);
+            var budget = TimeSpan.FromTicks((long)(lockTimeToLive.Ticks * TickBudgetShare));
+            using var budgetSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            using var budgetTimer = clock.CreateTimer(_ => budgetSource.Cancel(), null, budget, Timeout.InfiniteTimeSpan);
+            try
+            {
+                return await RunTickAsync(budgetSource.Token);
+            }
+            catch (OperationCanceledException) when (budgetSource.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+            {
+                logger.LogWarning("Reminder tick cut after {Seconds} s (lock budget); unfinished doses are retried at the next tick",
+                    (int)budget.TotalSeconds);
+                return new TickResult(0, 1);
+            }
         }
         finally
         {
@@ -200,7 +245,7 @@ public class ReminderScheduler(
         // The message is out. A failure from here on is a database problem, not a send problem.
         try
         {
-            await store.MarkWelcomedAsync(patient.Id, cancellationToken);
+            await store.MarkWelcomedAsync(patient.Id, CancellationToken.None); // see above
             logger.LogInformation("Welcome sent: patient {PatientId}", patient.Id);
             return new TickResult(0, 0);
         }
@@ -253,7 +298,7 @@ public class ReminderScheduler(
                     // Throws for an empty or too long value: this dose counts as failed and the next one goes on.
                     var template = templates.DoseReminder(patient.Name, dose.Medicines);
                     await sender.SendTemplateAsync(patient.WhatsappNumber, template);
-                    await store.MarkReminderSentAsync(dose.Id, cancellationToken);
+                    await store.MarkReminderSentAsync(dose.Id, CancellationToken.None); // after a send never cut by the tick budget: else the next tick would send again
 
                     logger.LogInformation("Dose reminder sent: dose {DoseId}", dose.Id);
                     sent++;
@@ -307,7 +352,7 @@ public class ReminderScheduler(
                 {
                     var template = templates.DoseReminder(patient.Name, dose.Medicines);
                     await sender.SendTemplateAsync(patient.WhatsappNumber, template);
-                    await store.MarkSecondReminderSentAsync(dose.Id, cancellationToken);
+                    await store.MarkSecondReminderSentAsync(dose.Id, CancellationToken.None); // see above
 
                     logger.LogInformation("Second dose reminder sent: dose {DoseId}", dose.Id);
                     result += new TickResult(1, 0);

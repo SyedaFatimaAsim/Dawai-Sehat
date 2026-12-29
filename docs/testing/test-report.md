@@ -37,7 +37,7 @@ cd web && npm run e2e                             # end-to-end test, needs the s
 
 | Area | Tests | Passed | Failed | How it was measured |
 |---|---|---|---|---|
-| Reminder (`tests/DawaiSehat.Reminder.Tests`) | 420 | 420 | 0 | `dotnet test`, 26 Dec 2026 (14 new: scheduler lock, Redis lock, two schedulers, two publishers) |
+| Reminder (`tests/DawaiSehat.Reminder.Tests`) | 431 | 431 | 0 | `dotnet test`, 29 Dec 2026 (25 new since 15 Dec: scheduler lock, tick budget, Redis lock, two schedulers, two publishers, producer settings) |
 | Care (`tests/DawaiSehat.Care.Tests`) | 404 | 404 | 0 | `dotnet test`: 402 after rate limiting (23 Dec 2026) plus 2 new for two outbox publishers (CA-169, CA-170), counted from the test lists, rerun before merge |
 | Prescription (`tests/DawaiSehat.Prescription.Tests`) | 291 (183 fast, 108 Integration) | 291 | 0 | `dotnet test`, 22 Dec 2026 |
 | Dashboard unit tests (`web/`) | 107 | 107 | 0 | `npm test`, 23 Dec 2026 (10 files; WEB-109 and WEB-110 are the 429 message); 64 of them are new for the Prescriptions screen (WEB-50 to WEB-108) |
@@ -91,7 +91,7 @@ Both open cases touch Docker and timing, so a machine under load is the first su
 - **A real phone.** No test on a real device. The Roman Urdu texts (`ReplyTexts.cs`) are marked for the owner to review and were not tried with a real elderly user.
 - **Voice notes.** Voice messages are only stored (WH-14, RM-44). Understanding them is not built.
 - **Load and performance.** No load test. The scheduler handles patients one after another, and the hand-off notes say so.
-- **Several instances.** Two schedulers (with a fake lock) and two outbox publishers on one real database are tested (RM-107, RM-112, RM-113, CA-169, CA-170), and the Redis lock alone against a real Redis (RM-108 to RM-110). Not tested: two real Reminder processes with a real Redis and a real Redis outage under load; the rate limiter counters stay per process.
+- **Several instances.** Two schedulers (with a fake lock) and two outbox publishers on one real database are tested (RM-107, RM-112, RM-113, CA-169, CA-170), and the Redis lock alone against a real Redis (RM-108 to RM-110). The Redis lock expiring mid-tick is tested with a fake lock (RM-118: a duplicate message is the known limit). Not tested: two real Reminder processes with a real Redis and a real Redis outage under load; the rate limiter counters stay per process.
 - **Real Kafka in .NET tests.** The broker is faked. Only the end-to-end run uses a real one.
 - **Security scanning.** No penetration test, dependency scan or static analysis tool beyond the code reviews done for each pull request.
 - **Browsers other than Chromium** and real phones for the dashboard (the layout was checked at 390x844 in Chromium).
