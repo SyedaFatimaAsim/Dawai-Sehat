@@ -60,8 +60,12 @@ public class ReplyFlowTests(PostgresFixture postgres) : IAsyncLifetime
         /// <summary>Runs when a send succeeds (a test can cancel the request here).</summary>
         public Action? AfterSuccessfulSend { get; set; }
 
+        /// <summary>Every call to SendMessageAsync, failed or not.</summary>
+        public int SendCalls;
+
         public Task SendMessageAsync(string phoneNumber, string message)
         {
+            Interlocked.Increment(ref SendCalls);
             if (TimeoutNext-- > 0) throw new TaskCanceledException("The request timed out");
             if (Fail || FailNext-- > 0) throw new HttpRequestException("Meta says no for " + phoneNumber);
             Messages.Enqueue((phoneNumber, message));
@@ -648,6 +652,281 @@ public class ReplyFlowTests(PostgresFixture postgres) : IAsyncLifetime
         _logs.AllText.Should().Contain(PatientA.ToString());
         _logs.AllText.Should().NotContain(Number).And.NotContain("secretword")
             .And.NotContain("seene").And.NotContain("Ammi").And.NotContain("Panadol");
+    }
+
+    // ---- STOP words and the restart path (START) ----------------------------------------------------
+
+    [Theory] // RM-135
+    [InlineData("  Band Karo  ")]
+    [InlineData("band   karo")]
+    [InlineData("band karo!")]
+    [InlineData("BAND KAREIN")]
+    [InlineData("band kar do")]
+    [InlineData("band kar   do 🙏")]
+    [InlineData("بند کرو")]
+    [InlineData("اسٹاپ")]
+    [InlineData("روکیں")]
+    [InlineData("بند کریں۔")]
+    [InlineData("بند   کرو")]
+    [InlineData("روكيں")]         // روكيں with Arabic kaf and Arabic yeh
+    [InlineData("روکىں")]         // alef maksura instead of Urdu yeh
+    [InlineData("اس‌ٹاپ")]   // اس‌ٹاپ with a ZWNJ inside
+    [InlineData("اس‍ٹاپ")]   // with a ZWJ inside
+    [InlineData("بَنْد کرو")]     // with fatha and sukun
+    [InlineData("روکُیں۔")] // روکُیں with damma, then the Urdu full stop
+    public async Task UrduAndRomanStopWords_OptOut(string text)
+    {
+        await AddPatient(PatientA);
+
+        await Say(text);
+
+        (await Patient(PatientA)).OptedOutAt.Should().Be(Now);
+        _sender.Messages.Should().ContainSingle().Which.Text.Should().Be(ReplyTexts.StopConfirmation);
+    }
+
+    [Theory] // RM-136: whole-message match only
+    [InlineData("dawai band hai")]
+    [InlineData("band karo ye sab")]
+    [InlineData("mere bachon ne dawai band kar di")]
+    [InlineData("بند کریں دوا")]
+    [InlineData("band")]    // a bare "band" is deliberately not a STOP word ("the medicine is finished")
+    [InlineData("بند")]     // the bare Urdu word means the same as bare "band"
+    [InlineData("بند ہے")]
+    [InlineData("BAND.")]
+    [InlineData("band hai")]
+    public async Task StopWordInsideASentence_DoesNotOptOut(string text)
+    {
+        await AddPatient(PatientA);
+
+        await Say(text);
+
+        (await Patient(PatientA)).OptedOutAt.Should().BeNull();
+        _sender.Messages.Should().NotContain(m => m.Text == ReplyTexts.StopConfirmation);
+    }
+
+    [Theory] // RM-137
+    [InlineData("start")]
+    [InlineData("START")]
+    [InlineData("  Start  ")]
+    [InlineData("Start!")]
+    [InlineData("...start?!  ")]
+    [InlineData("start 🙏")]
+    [InlineData("shuru")]
+    [InlineData("SHURU.")]
+    [InlineData("dobara shuru")]
+    [InlineData("Dobara   Shuru")]
+    [InlineData("shuru karo")]
+    [InlineData("Shuru Karo!")]
+    [InlineData("شروع")]
+    [InlineData("شروع۔")]
+    [InlineData("شُروع")]         // شُروع with a damma
+    [InlineData("شر‌وع")]         // ZWNJ inside
+    public async Task StartWords_AfterStop_ClearOptOut_AndConfirm(string text)
+    {
+        await AddPatient(PatientA, optedOutAt: Now.AddDays(-1));
+
+        await Say(text);
+
+        (await Patient(PatientA)).OptedOutAt.Should().BeNull();
+        _sender.Messages.Should().ContainSingle().Which.Should().Be((Number, ReplyTexts.StartConfirmation));
+    }
+
+    [Fact] // RM-137: STOP, then START, through the real handler
+    public async Task StopThenStart_OptsOutAndBackIn()
+    {
+        await AddPatient(PatientA);
+
+        await Say("stop", "wamid.S1");
+        (await Patient(PatientA)).OptedOutAt.Should().Be(Now);
+        await Say("START", "wamid.S2");
+
+        (await Patient(PatientA)).OptedOutAt.Should().BeNull();
+        _sender.Messages.Select(m => m.Text).Should().Equal(ReplyTexts.StopConfirmation, ReplyTexts.StartConfirmation);
+        ReplyTexts.StopConfirmation.Should().Contain("START");
+    }
+
+    [Theory] // RM-138: START inside a sentence is not START
+    [InlineData("please start the medicine")]
+    [InlineData("shuru kar do")]
+    [InlineData("kab shuru")]
+    public async Task StartInsideASentence_DoesNotOptIn(string text)
+    {
+        await AddPatient(PatientA, optedOutAt: Now.AddDays(-1));
+
+        await Say(text);
+
+        (await Patient(PatientA)).OptedOutAt.Should().Be(Now.AddDays(-1));
+        _sender.Messages.Should().BeEmpty();
+    }
+
+    [Theory] // RM-139: not opted out: "start" is NOT swallowed, it is read like any other reply
+    [InlineData("start")]
+    [InlineData("shuru")]
+    public async Task Start_WhenNotOptedOut_IsTreatedLikeAnyOtherReply(string text)
+    {
+        await AddPatient(PatientA);
+        var doseId = await AddDose(PatientA, Dose1000);
+
+        await Say(text, "wamid.N1");
+
+        (await Patient(PatientA)).OptedOutAt.Should().BeNull();
+        (await Dose(doseId)).Status.Should().Be(DoseStatus.Pending);
+        _sender.Messages.Should().ContainSingle().Which.Text.Should().Be(ReplyTexts.Unknown, "not understood: the normal question");
+        _sender.Messages.Should().NotContain(m => m.Text == ReplyTexts.StartConfirmation);
+
+        await Say("le li", "wamid.N2"); // the dose answer still works
+        (await Dose(doseId)).Status.Should().Be(DoseStatus.Taken);
+    }
+
+    [Theory] // RM-140: an archived patient gets no answer and no change
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Start_FromAnInactivePatient_DoesNothing(bool optedOut)
+    {
+        var optedOutAt = optedOut ? Now.AddDays(-1) : (DateTimeOffset?)null;
+        await AddPatient(PatientA, active: false, optedOutAt: optedOutAt);
+
+        await Say("start");
+
+        (await Patient(PatientA)).OptedOutAt.Should().Be(optedOutAt);
+        _sender.Messages.Should().BeEmpty();
+    }
+
+    [Fact] // RM-141: Meta delivers the same START twice
+    public async Task Start_DeliveredTwice_ConfirmsOnce()
+    {
+        await AddPatient(PatientA, optedOutAt: Now.AddDays(-1));
+
+        await Say("start", "wamid.DUP");
+        await Say("start", "wamid.DUP");
+
+        (await Patient(PatientA)).OptedOutAt.Should().BeNull();
+        _sender.Messages.Should().ContainSingle().Which.Text.Should().Be(ReplyTexts.StartConfirmation);
+        (await StoredMessages()).Should().Be(1);
+    }
+
+    [Fact] // RM-141: two different START messages at the same time: one confirmation, the others send nothing
+    public async Task TwoParallelStarts_ClearOnce_AndConfirmOnce()
+    {
+        await AddPatient(PatientA, optedOutAt: Now.AddDays(-1));
+
+        var responses = await Task.WhenAll(
+            Post(TextPayload("wamid.P1", "start")),
+            Post(TextPayload("wamid.P2", "shuru")),
+            Post(TextPayload("wamid.P3", "START")));
+
+        responses.Should().OnlyContain(r => r.StatusCode == HttpStatusCode.OK);
+        (await Patient(PatientA)).OptedOutAt.Should().BeNull();
+        _sender.Messages.Select(m => m.Text).Should().ContainSingle()
+            .Which.Should().Be(ReplyTexts.StartConfirmation, "only the update that changed the row confirms; the losers send nothing");
+    }
+
+    [Fact] // RM-142: a restart never triggers a second welcome
+    public async Task StopThenStart_DoesNotResetWelcome_AndNoWelcomeIsSent()
+    {
+        await AddPatient(PatientA);
+        await AddScheduleAt1000(PatientA);
+
+        await Say("stop", "wamid.S1");
+        await Say("start", "wamid.S2");
+
+        var patient = await Patient(PatientA);
+        patient.WelcomedAt.Should().Be(T0);
+        patient.WelcomeAttempts.Should().Be(0);
+        await RunSchedulerOnce(_clock); // 10:30, no dose due (the 10:00 dose is past its grace window)
+        _sender.TemplateNumbers.Should().BeEmpty("no welcome and no catch-up reminder");
+        (await Patient(PatientA)).WelcomedAt.Should().Be(T0);
+    }
+
+    [Fact] // RM-143: the scheduler resumes after START, with no catch-up for the opted-out period
+    public async Task AfterStart_TheSchedulerRemindsAgain_ButNeverCatchesUpTheStoppedPeriod()
+    {
+        await AddPatient(PatientA, optedOutAt: Now.AddDays(-2));
+        await AddScheduleAt1000(PatientA);
+        await RunSchedulerOnce(_clock);
+        await using (var before = PostgresFixture.CreateContext(_cs))
+            (await before.DoseEvents.CountAsync()).Should().Be(0, "opted out: nothing is created");
+
+        await Say("start");
+
+        await RunSchedulerOnce(_clock); // 10:30: the 10:00 dose of "the stopped period" is not created late
+        await using (var db = PostgresFixture.CreateContext(_cs))
+            (await db.DoseEvents.CountAsync()).Should().Be(0, "no dose rows for the past period");
+        _sender.TemplateNumbers.Should().BeEmpty();
+
+        await RunSchedulerOnce(new FixedClock(Now.AddDays(1).AddMinutes(-27))); // 10:03 next day
+        await using var after = PostgresFixture.CreateContext(_cs);
+        (await after.DoseEvents.CountAsync(d => d.PatientId == PatientA)).Should().Be(1);
+        _sender.TemplateNumbers.Should().Equal(Number);
+    }
+
+    [Fact] // RM-144: a START confirmation that fails once is sent again; the opt-in is already saved
+    public async Task Start_WhenTheFirstConfirmationFails_IsSentAgain()
+    {
+        await AddPatient(PatientA, optedOutAt: Now.AddDays(-1));
+        _sender.FailNext = 1;
+
+        await Say("start");
+
+        (await Patient(PatientA)).OptedOutAt.Should().BeNull();
+        _sender.Messages.Should().ContainSingle().Which.Text.Should().Be(ReplyTexts.StartConfirmation);
+    }
+
+    [Fact] // RM-144: both tries fail: still 200, the opt-in stays saved, error type logged
+    public async Task Start_WhenBothConfirmationsFail_Returns200_AndStaysOptedIn()
+    {
+        await AddPatient(PatientA, optedOutAt: Now.AddDays(-1));
+        _sender.Fail = true;
+
+        await Say("start");
+
+        (await Patient(PatientA)).OptedOutAt.Should().BeNull();
+        _sender.SendCalls.Should().Be(2, "the confirmation is tried exactly twice");
+        _sender.Messages.Should().BeEmpty();
+    }
+
+    [Fact] // RM-145: an opted-out patient who is unwell still gets the safety message; START afterwards works
+    public async Task OptedOutPatient_UnwellStillAnswered_AndStartStillWorks()
+    {
+        await AddPatient(PatientA, optedOutAt: Now.AddDays(-1));
+        var doseId = await AddDose(PatientA, Dose1000);
+
+        await Say("seene mein dard hai", "wamid.U1");
+        await Say("le li", "wamid.U2");
+        (await Dose(doseId)).Status.Should().Be(DoseStatus.Pending, "still opted out: doses are not changed");
+        await Say("start", "wamid.U3");
+
+        _sender.Messages.Select(m => m.Text).Should().Equal(ReplyTexts.Unwell, ReplyTexts.StartConfirmation);
+        (await Patient(PatientA)).OptedOutAt.Should().BeNull();
+    }
+
+    [Theory] // RM-145: an opted-out patient writing a bare STOP-like word changes nothing and gets no answer
+    [InlineData("band")]
+    [InlineData("hmm")]
+    public async Task OptedOutPatient_WritingBareBand_ChangesNothing_AndGetsNoAnswer(string text)
+    {
+        var optedOutAt = Now.AddDays(-1);
+        await AddPatient(PatientA, optedOutAt: optedOutAt);
+        var doseId = await AddDose(PatientA, Dose1000);
+
+        await Say(text);
+
+        (await Patient(PatientA)).OptedOutAt.Should().Be(optedOutAt);
+        (await Dose(doseId)).Status.Should().Be(DoseStatus.Pending);
+        _sender.Messages.Should().BeEmpty();
+    }
+
+    [Fact] // RM-146: logs hold ids only
+    public async Task StartAndStopWords_LogNoNumberAndNoText()
+    {
+        await AddPatient(PatientA);
+
+        await Say("band karo", "wamid.L1");
+        await Say("dobara shuru", "wamid.L2");
+        await Say("start", "wamid.L3");
+
+        _logs.AllText.Should().Contain(PatientA.ToString());
+        _logs.AllText.Should().NotContain(Number).And.NotContain("dobara").And.NotContain("Ammi");
     }
 
     // ---- scheduler helper for the STOP test --------------------------------------------------------

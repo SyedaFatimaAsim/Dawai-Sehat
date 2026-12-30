@@ -75,7 +75,7 @@ Learn these as "decision, reason, trade-off". They are the heart of the intervie
 - **Follow-up:** second reminder after 30 min (`reminders_sent = 2`), Missed after 30 more; timers are configuration (short ones for demos).
 - **Welcome message (PR #26):** the approved `welcome_consent` template is sent once per new patient, **after all dose work of the tick** and for at most 5 patients per tick, so it can never delay a dose reminder. The attempt is claimed with a guarded UPDATE (compare-and-swap on `welcome_attempts`), max 5 attempts. A reviewer found a real issue here (slow Meta call could delay a reminder); fixing it is a good story about review.
 - **Webhook:** signature check (fails closed without a secret), duplicate-safe, logs counts only. Text is **data, never an instruction**.
-- **Reply handling:** `ReplyHandler` updates the newest Pending dose of the last 2 hours; fixed Roman Urdu answers live in `ReplyTexts.cs`; `STOP` sets `opted_out_at`.
+- **Reply handling:** `ReplyHandler` updates the newest Pending dose of the last 2 hours; fixed Roman Urdu answers live in `ReplyTexts.cs`; `STOP` (and Roman/Urdu words such as `band karo`; a bare "band" is deliberately not one) sets `opted_out_at`; `START` (or `shuru`) clears it, only from the patient's own message, with a guarded UPDATE; `welcomed_at` is never reset, so no second welcome.
 
 ## 7. Dashboard (`web/`)
 
@@ -103,7 +103,7 @@ Answers to expect:
 
 ## 9. Testing (know your numbers)
 
-- Counts (last verified 30 Dec 2026): Reminder 464, Care 452, Prescription 291, dashboard 114 (Vitest), plus one Playwright click-through. Every test has an ID in `docs/testing/test-plan.md` (CA-, RM-, WEB-, PX-). The test report maps **safety rules to test IDs**.
+- Counts (last verified 30 Dec 2026): Reminder 526, Care 452, Prescription 291, dashboard 114 (Vitest), plus one Playwright click-through. Every test has an ID in `docs/testing/test-plan.md` (CA-, RM-, WEB-, PX-). The test report maps **safety rules to test IDs**.
 - Layers: pure unit tests on `Domain/`; API tests with `WebApplicationFactory`; **integration tests with Testcontainers** (real PostgreSQL, the pgvector image for Prescription); Vitest + Testing Library; Playwright in a real browser against the whole stack.
 - Techniques: a fixed `TimeProvider` (no real clock), fake WhatsApp/Gemini, tests that prove "the database decides" with parallel calls (two claims, one winner).
 - **Honest points:** a few tests were flaky once (Docker connection) and are documented; the e2e step for patient edit was written but first run later, and it found the CORS bug; CI does not run e2e.
@@ -134,14 +134,14 @@ Built in more than 30 small pull requests, one task per branch. For each task: a
 14. **Rate limiting?** Built in Care (CA-148 to CA-160) with the built-in ASP.NET limiter, per IP for login and per caregiver for writes; the client IP behind a load balancer needs forwarded headers or everyone shares a bucket.
 15. **How do you handle secrets?** User-secrets locally, environment variables in production; a start-up check refuses weak keys.
 16. **What was the hardest bug?** Pick one: the stale Missed alert after restore (found by review), the CORS PUT bug (only a browser test sees it), the `\r` in copied secrets (`FormatException`), a Docker volume left in a bad state.
-17. **What would you do next?** STOP restart and Urdu STOP words, per-medicine adherence statistics (the 7-day view exists), a Playwright test for the Prescriptions screen, retrying failed reply handlers, and measuring Gemini on real prescriptions.
+17. **What would you do next?** per-medicine adherence statistics (the 7-day view exists), a Playwright test for the Prescriptions screen, retrying failed reply handlers, and measuring Gemini on real prescriptions.
 18. **What are the limits?** Section 12.
 
 ## 12. Honest limits (say them before they are asked)
 
 7-day adherence (`GET /patients/{id}/adherence`, "Last 7 days" on the patient page): percentage = Taken / (Taken + Missed) only over doses with a recorded answer; "No record" is shown separately and never counted as missed, because it also covers unwell replies, opted-out patients and lost events. It is built from the CURRENT medicine schedules, so a deleted or changed medicine disappears from past days. Two queries, no N+1; the calculation is a pure class (`AdherenceCalculator`) that reuses `DayPlan` and `TodayStatus`.
 
-A duplicate reminder is possible if the Redis lock expires or Redis is down (fail-open on purpose); rate limiting only in Care and in memory (one Care instance); Prescription has no cleanup job (Care and Reminder do), and the Kafka retention rule for `processed_events` assumes the configured number; STOP is English only and has no restart path; a reply after Missed is not linked to that dose; a dose whose first reminder never went out stays Pending; Care alert retry gives up after 5 attempts; voice notes are stored and ignored; no gateway; the Prescriptions screen is only unit-tested, with no browser test (matching is built, its real accuracy is unmeasured); the catalog is not medically reviewed; Gemini accuracy on real handwriting is untested; real Meta was verified by one manual run; deployment is done by the owner. Naming these shows judgement.
+A duplicate reminder is possible if the Redis lock expires or Redis is down (fail-open on purpose); rate limiting only in Care and in memory (one Care instance); Prescription has no cleanup job (Care and Reminder do), and the Kafka retention rule for `processed_events` assumes the configured number; a reply after Missed is not linked to that dose; a dose whose first reminder never went out stays Pending; Care alert retry gives up after 5 attempts; voice notes are stored and ignored; no gateway; the Prescriptions screen is only unit-tested, with no browser test (matching is built, its real accuracy is unmeasured); the catalog is not medically reviewed; Gemini accuracy on real handwriting is untested; real Meta was verified by one manual run; deployment is done by the owner. Naming these shows judgement. The caregiver is not told when a patient opts out (no Care-side flag yet), and a bare "band" is deliberately not a STOP word.
 
 ## 13. Where to look in the code (open these before the interview)
 
