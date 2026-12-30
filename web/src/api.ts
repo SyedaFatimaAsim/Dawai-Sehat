@@ -1,4 +1,5 @@
 import type {
+  Adherence,
   Alert,
   LoginResult,
   Medication,
@@ -170,6 +171,8 @@ export const api = {
   deleteMedication: (patientId: string, medicationId: string) =>
     request<void>("DELETE", `/patients/${patientId}/medications/${medicationId}`),
 
+  getAdherence: (patientId: string, days = 7) =>
+    request<Adherence>("GET", `/patients/${patientId}/adherence?days=${days}`),
   getToday: () => request<TodayPatient[]>("GET", "/today"),
 
   listAlerts: (unseenOnly: boolean) => request<Alert[]>("GET", `/alerts?unseenOnly=${unseenOnly}&take=50`),

@@ -146,3 +146,26 @@ export interface PrescriptionDetail {
   sizeBytes: number;
   items: PrescriptionItem[];
 }
+
+// GET /patients/{id}/adherence. Days are newest first; date is the patient's local date "yyyy-MM-dd".
+// adherencePercent = taken / answeredCount rounded DOWN, null with fewer than 3 answered doses. noRecord doses are NOT in it.
+export interface AdherenceDay {
+  date: string;
+  taken: number;
+  missed: number;
+  noRecord: number;
+  upcoming: number;
+  waiting: number;
+  doses: TodayDose[];
+}
+
+export interface Adherence {
+  patientId: string;
+  timeZone: string;
+  takenCount: number;
+  missedCount: number;
+  noRecordCount: number;
+  answeredCount: number; // taken + missed
+  adherencePercent: number | null;
+  days: AdherenceDay[];
+}
