@@ -22,11 +22,17 @@ builder.Services.AddOpenApi();
 // instead of failing later with a puzzling 401 or 400 while a patient is waiting for a reminder.
 builder.Services.AddOptions<WhatsappOptions>()
     .Bind(builder.Configuration.GetSection("WhatsApp"))
-    .Validate(o => o.UseFake
-            || (!string.IsNullOrWhiteSpace(o.Token) && !string.IsNullOrWhiteSpace(o.PhoneNumberId)
-                && !string.IsNullOrWhiteSpace(o.VerifyToken) && !string.IsNullOrWhiteSpace(o.AppSecret)),
+    .Validate(o => WhatsappOptions.Validate(o) is null,
         "When WhatsApp:UseFake is false, WhatsApp:Token, WhatsApp:PhoneNumberId, WhatsApp:VerifyToken and WhatsApp:AppSecret must all be set (use dotnet user-secrets).")
     .ValidateOnStart();
+// Validate directly inside Build(), so WebApplicationFactory reports the real missing setting instead of an
+// ObjectDisposedException from trying to use the host after ValidateOnStart has failed during startup.
+builder.Host.ConfigureServices((context, _) =>
+{
+    var options = context.Configuration.GetSection("WhatsApp").Get<WhatsappOptions>() ?? new WhatsappOptions();
+    if (WhatsappOptions.Validate(options) is { } error)
+        throw new InvalidOperationException(error);
+});
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<WhatsappTemplates>();
 // Readiness probe (/health/ready): checks the database connection only.
