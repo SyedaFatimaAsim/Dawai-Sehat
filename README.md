@@ -29,7 +29,7 @@ The reminder loop works end to end, tested with a fake WhatsApp sender:
 4. No answer: after 30 minutes one second reminder. After 30 more minutes the dose becomes Missed.
 5. The Missed dose reaches the caregiver as a WhatsApp template message and as an alert on the dashboard. The caregiver can mark it seen.
 6. Today's screen shows each dose with a status word: Taken, Missed, Waiting, Upcoming or "No record".
-7. `STOP` opts the patient out. The scheduler skips her from then on.
+7. `STOP` (also `band karo`, `band karein`, `band kar do` and the Urdu words; a bare "band" is NOT a STOP word) opts the patient out. The scheduler skips her from then on. Only her own `START` (or `shuru`, `dobara shuru`, `shuru karo`, `شروع`) turns reminders back on.
 8. An unwell reply always gets the fixed safety message, even if the patient is opted out or has no open dose.
 
 Separately, the **Prescriptions** screen lets the caregiver upload a photo of a prescription, check each medicine that was read against the photo, and add it to a patient or reject it, then confirm the prescription. Nothing is added automatically and the screen is unit-tested only (no browser test yet).
@@ -160,9 +160,9 @@ Not built yet:
   - Restore does not reverse STOP: an opted-out patient stays opted out. An archived patient's number stays reserved and there is no way to release it yet.
   - Archive ordering relies on `OccurredAt` from one Care instance and clock (Reminder ignores an older event). Medicines can still be deleted for an archived patient.
   - A dose is never marked Missed when its last reminder is older than 2 hours, so a late restore cannot alert about an old dose. The same rule means a Reminder downtime longer than 2 hours loses that Missed alert.
-- **STOP restart.** An opted-out patient cannot opt in again yet. STOP works in English only; Urdu words wait for a review.
+- **STOP and START word lists.** Whole-message words only, to be reviewed by a native speaker. A bare "band" is deliberately NOT a STOP word, because it can mean "the medicine is finished"; the bare Urdu word for it is still on the list and Fatima decides. The caregiver is NOT told when a patient opts out (no Care-side flag yet; future work). Opt-in is only by the patient's own message; the dashboard cannot restart reminders. After START there is no catch-up for the stopped period.
 - **Cleanup covers only Care and Reminder tables.** A retention job deletes old sent outbox rows, processed events, inbound messages, dose status and alerts (periods in `docs/hardening-plan.md`). Prescription has no cleanup yet (a `Draft` left by a crash stays until the caregiver deletes it). The job assumes Kafka keeps messages for 7 days or less (`Retention:ProcessedEventsDays` must stay longer than the topic retention).
-- **Welcome and consent message** is sent once to each new patient (template `welcome_consent`, up to 5 attempts). There is no restart path after STOP yet.
+- **Welcome and consent message** is sent once to each new patient (template `welcome_consent`, up to 5 attempts). A restart after STOP (START) never sends a second welcome; the STOP confirmation carries the START hint, because the approved welcome template cannot change.
 - **Real Meta end to end.** The automated tests use the fake sender. One manual run with real Meta was done on 14 Dec 2026: the reminder, the missed-dose caregiver alert and the unwell caregiver alert all reached a real phone. Real webhooks coming from Meta, voice messages and a long-running deployment are not verified.
 - Deployment is done by the owner. This repository provides Dockerfiles, health endpoints and [docs/deployment-handoff.md](docs/deployment-handoff.md).
 

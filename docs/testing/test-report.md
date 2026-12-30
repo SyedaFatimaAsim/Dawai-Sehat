@@ -37,7 +37,7 @@ cd web && npm run e2e                             # end-to-end test, needs the s
 
 | Area | Tests | Passed | Failed | How it was measured |
 |---|---|---|---|---|
-| Reminder (`tests/DawaiSehat.Reminder.Tests`) | 464 | 464 | 0 | `dotnet test`, 30 Dec 2026 (33 new for data cleanup, RM-123 to RM-134, on top of 25 new since 15 Dec: scheduler lock, tick budget, Redis lock, two schedulers, two publishers, producer settings) |
+| Reminder (`tests/DawaiSehat.Reminder.Tests`) | 526 | 526 | 0 | `dotnet test`, 30 Dec 2026 (62 new for the STOP restart path and Urdu STOP words, RM-135 to RM-147, on top of 33 new for data cleanup, RM-123 to RM-134, on top of 25 new since 15 Dec: scheduler lock, tick budget, Redis lock, two schedulers, two publishers, producer settings) |
 | Care (`tests/DawaiSehat.Care.Tests`) | 436 | 436 | 0 | `dotnet test`, 30 Dec 2026 (31 new for data cleanup, CA-172 to CA-182; the earlier hand-counted baseline of 404 was one too low, the measured baseline was 405) |
 | Prescription (`tests/DawaiSehat.Prescription.Tests`) | 291 (183 fast, 108 Integration) | 291 | 0 | `dotnet test`, 22 Dec 2026 |
 | Dashboard unit tests (`web/`) | 107 | 107 | 0 | `npm test`, 23 Dec 2026 (10 files; WEB-109 and WEB-110 are the 429 message); 64 of them are new for the Prescriptions screen (WEB-50 to WEB-108) |
@@ -60,7 +60,7 @@ The rules are from section 8 of `docs/architecture.md`. Only tests that exist ar
 | Unwell: caregiver is alerted | RM-62 to RM-65, RM-67 (event written, also when the safety send or outbox fails); CA-65 (alert and template); CA-95 (unknown patient logged as Error); E2E-06 (browser, whole flow) | A crash between the safety send and the outbox write loses the alert (RM-71, accepted) |
 | A caregiver alert is never silently lost | CA-69, CA-87 to CA-90, CA-96 (save first, retry up to 5 times in 24 hours, no double send), CA-97, CA-130 (status failure never blocks the alert), RM-58 (outbox keeps failed rows) | A stale WhatsApp token is not detected at start |
 | If unsure, ask a plain yes/no question | RP-06, RP-07, RP-15 (contradictions are not guessed), RM-37 | None |
-| STOP ends reminders | RM-39, RM-40 (STOP inside a sentence is not STOP), RM-28 and RM-52 (opted-out or inactive patients are not reminded or escalated), RM-41 | No restart after STOP. The full E2E version (SF-05) and the caregiver notice are not built |
+| STOP ends reminders | RM-39, RM-40 (STOP inside a sentence is not STOP), RM-135, RM-136 (Urdu and Roman STOP words, spelling variants, a bare "band" is not a STOP), RM-137 to RM-143, RM-147 (START restarts reminders, only by the patient, no second welcome, no catch-up), RM-28 and RM-52 (opted-out or inactive patients are not reminded or escalated), RM-41 | The STOP and START word lists need review by a native speaker; a bare "band" is deliberately not a STOP word; the caregiver is not told about an opt-out (no Care-side flag yet). The full E2E version (SF-05) and the caregiver notice are not built |
 | A caregiver sees only their own data | CA-09, CA-44 (patients and medicines: 404, same body as missing), CA-76, CA-79, CA-81 (alerts, no phone numbers), CA-114 (today view) | RAG, agent and MCP checks do not exist yet |
 | Login security | CA-02, CA-15, CA-16 (no user enumeration), CA-18 (lockout), CA-19, CA-22, CA-24 (algorithm and audience), CA-35 | Rate limiting per IP is built (CA-148 to CA-168); counters are per process (one Care instance) |
 | Webhook is authentic | SG-01 to SG-07, WH-05, WH-12, WH-13 (fails closed without secret), WH-16, WH-18, WA-06 | None |

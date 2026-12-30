@@ -157,7 +157,7 @@ node e2e/send-reply.mjs 920000000002 "le li"
 
 - `920000000002` is the patient's number as you entered it in the dashboard.
 - `Webhook answered 200` = accepted. `401` = the secret is not the same as the one Reminder runs with.
-- Try these texts: `le li` (Taken), `baad mein` (Later), `seene mein dard` (Unwell, caregiver gets an alert), `STOP` (patient is opted out).
+- Try these texts: `le li` (Taken), `baad mein` (Later), `seene mein dard` (Unwell, caregiver gets an alert), `STOP` (patient is opted out), then `START` (reminders are back on).
 - A reply only changes a dose that is **Pending**, that is, after its reminder was sent (in the last 2 hours).
 
 ## 7. Run the tests
