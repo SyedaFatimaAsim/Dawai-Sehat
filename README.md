@@ -161,7 +161,7 @@ Not built yet:
   - Archive ordering relies on `OccurredAt` from one Care instance and clock (Reminder ignores an older event). Medicines can still be deleted for an archived patient.
   - A dose is never marked Missed when its last reminder is older than 2 hours, so a late restore cannot alert about an old dose. The same rule means a Reminder downtime longer than 2 hours loses that Missed alert.
 - **STOP restart.** An opted-out patient cannot opt in again yet. STOP works in English only; Urdu words wait for a review.
-- **Cleanup jobs** for `outbox_messages` and `processed_events`. They grow forever.
+- **Cleanup covers only Care and Reminder tables.** A retention job deletes old sent outbox rows, processed events, inbound messages, dose status and alerts (periods in `docs/hardening-plan.md`). Prescription has no cleanup yet (a `Draft` left by a crash stays until the caregiver deletes it). The job assumes Kafka keeps messages for 7 days or less (`Retention:ProcessedEventsDays` must stay longer than the topic retention).
 - **Welcome and consent message** is sent once to each new patient (template `welcome_consent`, up to 5 attempts). There is no restart path after STOP yet.
 - **Real Meta end to end.** The automated tests use the fake sender. One manual run with real Meta was done on 14 Dec 2026: the reminder, the missed-dose caregiver alert and the unwell caregiver alert all reached a real phone. Real webhooks coming from Meta, voice messages and a long-running deployment are not verified.
 - Deployment is done by the owner. This repository provides Dockerfiles, health endpoints and [docs/deployment-handoff.md](docs/deployment-handoff.md).
@@ -176,7 +176,7 @@ Known accepted gaps in the follow-up logic (all listed in the hand-off notes): a
 | [docs/run-locally.md](docs/run-locally.md) | Run everything on one computer, simulate a reply, run the tests |
 | [docs/demo-script.md](docs/demo-script.md) | Scenes of the demo video |
 | [docs/deployment-handoff.md](docs/deployment-handoff.md) | Dockerfiles, health checks, settings and secret names, migrations, topics |
-| [docs/hardening-plan.md](docs/hardening-plan.md) | Rate limiting and running more than one instance (built), data cleanup (plan) |
+| [docs/hardening-plan.md](docs/hardening-plan.md) | Rate limiting and running more than one instance (built), data cleanup (built) |
 | [docs/interview-guide.md](docs/interview-guide.md) | Study guide to explain the project in an interview: pitch, decisions with reasons, question bank, honest limits |
 | [docs/testing/test-plan.md](docs/testing/test-plan.md) | Every test case with ID, status and test name |
 | [docs/testing/test-report.md](docs/testing/test-report.md) | Results, safety coverage, flaky tests, gaps |

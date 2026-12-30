@@ -37,8 +37,8 @@ cd web && npm run e2e                             # end-to-end test, needs the s
 
 | Area | Tests | Passed | Failed | How it was measured |
 |---|---|---|---|---|
-| Reminder (`tests/DawaiSehat.Reminder.Tests`) | 431 | 431 | 0 | `dotnet test`, 29 Dec 2026 (25 new since 15 Dec: scheduler lock, tick budget, Redis lock, two schedulers, two publishers, producer settings) |
-| Care (`tests/DawaiSehat.Care.Tests`) | 404 | 404 | 0 | `dotnet test`: 402 after rate limiting (23 Dec 2026) plus 2 new for two outbox publishers (CA-169, CA-170), counted from the test lists, rerun before merge |
+| Reminder (`tests/DawaiSehat.Reminder.Tests`) | 464 | 464 | 0 | `dotnet test`, 30 Dec 2026 (33 new for data cleanup, RM-123 to RM-134, on top of 25 new since 15 Dec: scheduler lock, tick budget, Redis lock, two schedulers, two publishers, producer settings) |
+| Care (`tests/DawaiSehat.Care.Tests`) | 436 | 436 | 0 | `dotnet test`, 30 Dec 2026 (31 new for data cleanup, CA-172 to CA-182; the earlier hand-counted baseline of 404 was one too low, the measured baseline was 405) |
 | Prescription (`tests/DawaiSehat.Prescription.Tests`) | 291 (183 fast, 108 Integration) | 291 | 0 | `dotnet test`, 22 Dec 2026 |
 | Dashboard unit tests (`web/`) | 107 | 107 | 0 | `npm test`, 23 Dec 2026 (10 files; WEB-109 and WEB-110 are the 429 message); 64 of them are new for the Prescriptions screen (WEB-50 to WEB-108) |
 | End to end (Playwright) | 7 plan rows (E2E-01, 02, 04, 05, 06, 07 in one spec, plus E2E-08 by script) | all passing | 0 | Run of 12 Dec 2026, about 4.7 minutes. Taken from the test plan; **not re-run for this report** |
@@ -87,6 +87,7 @@ Both open cases touch Docker and timing, so a machine under load is the first su
 
 ## 7. What is not tested
 
+- **Data cleanup (retention).** Not tested: a delete that fails halfway through a run (each batch is its own statement, so the effect is only that the next run continues), and a run cancelled while the app stops. Alerts are deleted by age only, seen or not and sent or not (CA-172 shows it). The EF snapshot `ProductVersion` change from 10.0.13 to 10.0.16 in the two migration snapshots is tooling noise, not a model change.
 - **Real Meta.** No automated test sends a real WhatsApp message or receives a real webhook. Request shapes are tested against fake HTTP handlers. One manual real-Meta run was done on 14 Dec 2026 with the project owner's own WhatsApp number: the approved `dose_reminder` template (first and second reminder), then `caregiver_missed_dose` after the dose became Missed, then `caregiver_unwell_alert` after a simulated unwell reply. Meta accepted every send and the owner confirmed on the phone that all messages arrived. Not covered by that run: real webhooks coming from Meta (the reply was a signed test request), voice messages, and the free-text safety message (Meta delivers it only inside the 24-hour window).
 - **A real phone.** No test on a real device. The Roman Urdu texts (`ReplyTexts.cs`) are marked for the owner to review and were not tried with a real elderly user.
 - **Voice notes.** Voice messages are only stored (WH-14, RM-44). Understanding them is not built.

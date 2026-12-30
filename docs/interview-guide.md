@@ -49,7 +49,7 @@ Learn these as "decision, reason, trade-off". They are the heart of the intervie
 |---|---|---|---|
 | 1 | **Microservices with a database per service** (ADR 001) | Independent failure and change; shows distributed-systems skills | More moving parts than a monolith; small team cost. Services never read each other's database |
 | 2 | **Transactional outbox** | A change and its event are saved atomically, so an event is never lost when Kafka is down | At-least-once: duplicates are possible, so consumers must be idempotent |
-| 3 | **Idempotent consumers** (`processed_events`, unique indexes) | Safe under redelivery and parallel requests; the **database is the single judge** | Tables grow (cleanup job planned) |
+| 3 | **Idempotent consumers** (`processed_events`, unique indexes) | Safe under redelivery and parallel requests; the **database is the single judge** | Tables grow, so a retention job deletes old rows (7 / 30 / 90 / 180 days, never `dose_events`) |
 | 4 | **Snapshot events** (`MedicationScheduleChanged` holds all current medicines) | A late or repeated event cannot leave Reminder with half a schedule | Slightly larger messages |
 | 5 | **Guarded UPDATE** `WHERE status='Pending'` | When a reply and the Missed timer race, exactly one wins, in the database, no code locks | Only works because the status is the guard |
 | 6 | **Rules, not AI, for reply parsing** | Predictable, testable, no cost; unwell wins over every other meaning; if unsure, ask a plain question | Needs a word list; Urdu STOP words wait for review |
@@ -134,12 +134,12 @@ Built in more than 30 small pull requests, one task per branch. For each task: a
 14. **Rate limiting?** Built in Care (CA-148 to CA-160) with the built-in ASP.NET limiter, per IP for login and per caregiver for writes; the client IP behind a load balancer needs forwarded headers or everyone shares a bucket.
 15. **How do you handle secrets?** User-secrets locally, environment variables in production; a start-up check refuses weak keys.
 16. **What was the hardest bug?** Pick one: the stale Missed alert after restore (found by review), the CORS PUT bug (only a browser test sees it), the `\r` in copied secrets (`FormatException`), a Docker volume left in a bad state.
-17. **What would you do next?** Finish prescription upload and matching, add a Redis scheduler lock, retention cleanup, STOP restart, Urdu STOP words, and a gateway.
+17. **What would you do next?** Finish prescription upload and matching, STOP restart, Urdu STOP words, and a gateway.
 18. **What are the limits?** Section 12.
 
 ## 12. Honest limits (say them before they are asked)
 
-No Redis scheduler lock (single instance only); rate limiting only in Care and in memory (one instance); outbox and `processed_events` never cleaned; STOP is English only and has no restart path; a reply after Missed is not linked to that dose; a dose whose first reminder never went out stays Pending; Care alert retry gives up after 5 attempts; voice notes are stored and ignored; no gateway; the Prescriptions screen is only unit-tested, with no browser test (matching is built, its real accuracy is unmeasured); the catalog is not medically reviewed; Gemini accuracy on real handwriting is untested; real Meta was verified by one manual run; deployment is done by the owner. Naming these shows judgement.
+No Redis scheduler lock (single instance only); rate limiting only in Care and in memory (one instance); Prescription has no cleanup job (Care and Reminder do); STOP is English only and has no restart path; a reply after Missed is not linked to that dose; a dose whose first reminder never went out stays Pending; Care alert retry gives up after 5 attempts; voice notes are stored and ignored; no gateway; the Prescriptions screen is only unit-tested, with no browser test (matching is built, its real accuracy is unmeasured); the catalog is not medically reviewed; Gemini accuracy on real handwriting is untested; real Meta was verified by one manual run; deployment is done by the owner. Naming these shows judgement.
 
 ## 13. Where to look in the code (open these before the interview)
 

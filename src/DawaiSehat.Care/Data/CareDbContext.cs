@@ -104,6 +104,8 @@ public class CareDbContext(DbContextOptions<CareDbContext> options)
 
             // The publisher only looks for unsent rows, oldest first. A partial index keeps it small: sent rows are not in it.
             e.HasIndex(x => x.CreatedAt).HasFilter("sent_at IS NULL").HasDatabaseName("ix_outbox_messages_unsent");
+            // The retention job deletes sent rows by sent_at. The mirror image of the index above: only sent rows are in it.
+            e.HasIndex(x => x.SentAt).HasFilter("sent_at IS NOT NULL").HasDatabaseName("ix_outbox_messages_sent");
         });
         modelBuilder.Entity<CaregiverAlert>(e =>
         {
@@ -127,6 +129,8 @@ public class CareDbContext(DbContextOptions<CareDbContext> options)
             e.HasIndex(x => x.CreatedAt).HasFilter("whatsapp_sent_at IS NULL").HasDatabaseName("ix_caregiver_alerts_unsent");
             // The patient foreign key (PostgreSQL does not index it by itself).
             e.HasIndex(x => x.PatientId).HasDatabaseName("ix_caregiver_alerts_patient_id");
+            // The retention job deletes old alerts by created_at, across all caregivers. A second index on the same column needs this named overload.
+            e.HasIndex(x => x.CreatedAt, "ix_caregiver_alerts_created_at").HasDatabaseName("ix_caregiver_alerts_created_at");
         });
         modelBuilder.Entity<DoseStatusEntry>(e =>
         {
@@ -134,6 +138,8 @@ public class CareDbContext(DbContextOptions<CareDbContext> options)
                 t.HasCheckConstraint("ck_dose_status_status", $"status IN ('{DoseOutcome.Taken}', '{DoseOutcome.Missed}')"));
             // One row per dose. The "today" screen reads one patient's doses of one day, so patient first, then time.
             e.HasKey(x => new { x.PatientId, x.ScheduledAt });
+            // The retention job deletes old doses by time across all patients (the key above starts with the patient).
+            e.HasIndex(x => x.ScheduledAt).HasDatabaseName("ix_dose_status_scheduled_at");
             e.Property(x => x.Status).HasMaxLength(10).IsRequired();
 
             // Restrict: dose history is health information, never deleted silently with a patient.
@@ -143,6 +149,8 @@ public class CareDbContext(DbContextOptions<CareDbContext> options)
         {
             e.ToTable("processed_events");
             e.HasKey(x => x.EventId);
+            // The retention job deletes old ids by processed_at.
+            e.HasIndex(x => x.ProcessedAt).HasDatabaseName("ix_processed_events_processed_at");
         });
         modelBuilder.Entity<IdentityUserClaim<Guid>>().ToTable("caregiver_claims");
         modelBuilder.Entity<IdentityUserLogin<Guid>>().ToTable("caregiver_logins");

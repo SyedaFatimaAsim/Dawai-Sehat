@@ -3,6 +3,7 @@ using DawaiSehat.Care.Data;
 using DawaiSehat.Care.Data.Outbox;
 using DawaiSehat.Care.Domain;
 using DawaiSehat.Care.Features.Alerts;
+using DawaiSehat.Care.Features.Retention;
 using DawaiSehat.Care.Features.Auth;
 using DawaiSehat.Care.Features.Medications;
 using DawaiSehat.Care.Features.Patients;
@@ -103,6 +104,9 @@ var publisherOn = builder.Services.AddOutboxPublisher(builder.Configuration);
 // Reads missed-dose and unwell events from Reminder (topic doses) and alerts the caregiver. Off without ConnectionStrings:kafka.
 builder.Services.AddCareWhatsapp(builder.Configuration);
 var alertsOn = builder.Services.AddAlerts(builder.Configuration);
+
+// Deletes old rows (sent outbox rows, processed events, dose status, alerts). Off without a database or with Retention:Enabled=false.
+builder.Services.AddRetention(builder.Configuration);
 
 var app = builder.Build();
 
