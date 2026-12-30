@@ -9,7 +9,7 @@ public record AdherenceDay(
 
 /// <summary>The days (newest first) and the totals over all of them.</summary>
 public record AdherenceResult(
-    IReadOnlyList<AdherenceDay> Days, int TakenCount, int MissedCount, int NoRecordCount, int ScheduledPastCount, int? AdherencePercent);
+    IReadOnlyList<AdherenceDay> Days, int TakenCount, int MissedCount, int NoRecordCount, int AnsweredCount, int? AdherencePercent);
 
 /// <summary>
 /// Answers: "how did the last N local days go?". Pure code, no database and no clock: the caller passes the schedules, the
@@ -20,10 +20,17 @@ public record AdherenceResult(
 ///
 /// The percentage is Taken / (Taken + Missed): only doses with a known OUTCOME. "No record" (the time is long past and
 /// Care never learned what happened: unwell reply, opted-out patient, Reminder down, lost event) is NOT a failure, so it is
-/// not in the denominator and is counted separately. Without any outcome the percentage is null, never 0 or 100.
+/// not in the denominator and is counted separately.
+/// Honesty rules for the percentage: with fewer than <see cref="MinAnsweredForPercent"/> answered doses it is null (1 of 1 would
+/// say "100%" from one answer), and it is rounded DOWN, so 199 of 200 shows 99 and 100 means every answered dose was Taken.
+///
+/// The history follows the CURRENT medicines, schedule and time zone: change any of them and past days are recalculated, so
+/// old outcomes in dose_status may no longer match a dose (they then show as "No record").
 /// </summary>
 public static class AdherenceCalculator
 {
+    public const int MinAnsweredForPercent = 3;
+
     public static AdherenceResult Calculate(
         IReadOnlyCollection<ScheduleEntry> schedules,
         TimeZoneInfo zone,
@@ -54,12 +61,10 @@ public static class AdherenceCalculator
         var taken = result.Sum(d => d.Taken);
         var missed = result.Sum(d => d.Missed);
         var noRecord = result.Sum(d => d.NoRecord);
-        var waiting = result.Sum(d => d.Waiting);
-        var outcomes = taken + missed;
-        int? percent = outcomes == 0 ? null : (int)Math.Round(100.0 * taken / outcomes, MidpointRounding.AwayFromZero);
+        var answered = taken + missed;
+        int? percent = answered < MinAnsweredForPercent ? null : (int)Math.Floor(100.0 * taken / answered);
 
-        // "Past" = the dose time has come: everything except Upcoming.
-        return new AdherenceResult(result, taken, missed, noRecord, taken + missed + noRecord + waiting, percent);
+        return new AdherenceResult(result, taken, missed, noRecord, answered, percent);
     }
 
     private static int Count(List<AdherenceDose> doses, string status) => doses.Count(d => d.Status == status);

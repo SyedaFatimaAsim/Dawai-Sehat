@@ -148,7 +148,7 @@ export interface PrescriptionDetail {
 }
 
 // GET /patients/{id}/adherence. Days are newest first; date is the patient's local date "yyyy-MM-dd".
-// adherencePercent = taken / (taken + missed), null when no dose has an outcome. noRecord doses are NOT in it.
+// adherencePercent = taken / answeredCount rounded DOWN, null with fewer than 3 answered doses. noRecord doses are NOT in it.
 export interface AdherenceDay {
   date: string;
   taken: number;
@@ -165,7 +165,7 @@ export interface Adherence {
   takenCount: number;
   missedCount: number;
   noRecordCount: number;
-  scheduledPastCount: number;
+  answeredCount: number; // taken + missed
   adherencePercent: number | null;
   days: AdherenceDay[];
 }

@@ -7,6 +7,7 @@ using DawaiSehat.Care.Tests.Alerts;
 using DawaiSehat.Care.Tests.Auth;
 using DawaiSehat.Care.Tests.Integration;
 using FluentAssertions;
+using Microsoft.EntityFrameworkCore;
 
 namespace DawaiSehat.Care.Tests.Adherence;
 
@@ -162,12 +163,12 @@ public sealed class AdherenceApiTests(PostgresFixture postgres) : IAsyncLifetime
         result.GetProperty("takenCount").GetInt32().Should().Be(2);
         result.GetProperty("missedCount").GetInt32().Should().Be(1);
         result.GetProperty("noRecordCount").GetInt32().Should().Be(4);
-        result.GetProperty("scheduledPastCount").GetInt32().Should().Be(8); // 9 doses minus the one Upcoming
-        result.GetProperty("adherencePercent").GetInt32().Should().Be(67);  // 2 / (2 + 1)
+        result.GetProperty("answeredCount").GetInt32().Should().Be(3);
+        result.GetProperty("adherencePercent").GetInt32().Should().Be(66);  // 2 / (2 + 1) = 66.7, rounded down
     }
 
     [Fact] // CA-194
-    public async Task PercentIsNull_WhenNoDoseHasAnOutcome()
+    public async Task PercentIsNull_WhenFewerThanThreeDosesHaveAnOutcome()
     {
         var (token, caregiverId) = await NewCaregiverAsync();
         var patientId = await AddPatientAsync(caregiverId);
@@ -178,6 +179,13 @@ public sealed class AdherenceApiTests(PostgresFixture postgres) : IAsyncLifetime
         result.GetProperty("adherencePercent").ValueKind.Should().Be(JsonValueKind.Null);
         result.GetProperty("takenCount").GetInt32().Should().Be(0);
         result.GetProperty("noRecordCount").GetInt32().Should().Be(7);
+
+        // One Taken and six without a record: still null, with the counts next to it.
+        await RecordAsync(patientId, Karachi8(7), DoseOutcome.Taken);
+        var withOne = await ReadAsync(token, patientId);
+        withOne.GetProperty("adherencePercent").ValueKind.Should().Be(JsonValueKind.Null);
+        withOne.GetProperty("answeredCount").GetInt32().Should().Be(1);
+        withOne.GetProperty("noRecordCount").GetInt32().Should().Be(6);
     }
 
     [Fact] // CA-195
@@ -229,7 +237,8 @@ public sealed class AdherenceApiTests(PostgresFixture postgres) : IAsyncLifetime
 
         var doses = result.GetProperty("days")[0].GetProperty("doses").EnumerateArray().ToList();
         doses.Should().ContainSingle().Which.GetProperty("medicines").GetString().Should().Be("Brufen, Panadol");
-        result.GetProperty("adherencePercent").GetInt32().Should().Be(100);
+        result.GetProperty("answeredCount").GetInt32().Should().Be(1);
+        result.GetProperty("adherencePercent").ValueKind.Should().Be(JsonValueKind.Null); // one answer is not enough
     }
 
     [Fact] // CA-198
@@ -245,5 +254,45 @@ public sealed class AdherenceApiTests(PostgresFixture postgres) : IAsyncLifetime
 
         result.GetProperty("takenCount").GetInt32().Should().Be(0);
         result.GetProperty("days")[0].GetProperty("doses")[0].GetProperty("status").GetString().Should().Be("NoRecord");
+    }
+
+    [Fact] // CA-202
+    public async Task TheOldestDay_AtPlus14Hours_IsStillFoundInTheOutcomeWindow()
+    {
+        // Pacific/Kiritimati is UTC+14. With 14 days asked and the clock at 07:00 UTC on 7 Dec, the oldest local day is
+        // 24 Nov and its 00:30 dose is at 10:30 UTC on 23 Nov: the earliest moment the query window must still cover.
+        var (token, caregiverId) = await NewCaregiverAsync();
+        var patientId = await AddPatientAsync(caregiverId, "Pacific/Kiritimati");
+        await AddMedicationAsync(patientId, "Panadol", times: ["00:30"]);
+        await RecordAsync(patientId, new DateTimeOffset(2026, 11, 23, 10, 30, 0, TimeSpan.Zero), DoseOutcome.Taken);
+
+        var result = await ReadAsync(token, patientId, "?days=14");
+
+        var days = result.GetProperty("days").EnumerateArray().ToList();
+        days[0].GetProperty("date").GetString().Should().Be("2026-12-07"); // 21:00 on 7 Dec there
+        var oldest = days[^1];
+        oldest.GetProperty("date").GetString().Should().Be("2026-11-24");
+        oldest.GetProperty("doses")[0].GetProperty("status").GetString().Should().Be("Taken");
+        result.GetProperty("takenCount").GetInt32().Should().Be(1);
+    }
+
+    [Fact] // CA-203
+    public async Task ChangingThePatientsTimeZone_RewritesPastDays_APastTakenBecomesNoRecord()
+    {
+        // Known, accepted limit: history follows the CURRENT time zone. The Taken row stays in dose_status, but the 08:00
+        // dose is now at another UTC moment, so the row no longer matches.
+        var (token, caregiverId) = await NewCaregiverAsync();
+        var patientId = await AddPatientAsync(caregiverId);
+        await AddMedicationAsync(patientId, "Panadol", times: ["08:00"]);
+        await RecordAsync(patientId, Karachi8(6), DoseOutcome.Taken);
+        var before = await ReadAsync(token, patientId, "?days=2");
+        before.GetProperty("days")[1].GetProperty("doses")[0].GetProperty("status").GetString().Should().Be("Taken");
+
+        await using (var db = PostgresFixture.CreateContext(_connectionString))
+            await db.Database.ExecuteSqlRawAsync("UPDATE patients SET time_zone = 'America/New_York' WHERE id = {0}", patientId);
+        var after = await ReadAsync(token, patientId, "?days=2");
+
+        after.GetProperty("days")[1].GetProperty("doses")[0].GetProperty("status").GetString().Should().Be("NoRecord");
+        after.GetProperty("takenCount").GetInt32().Should().Be(0);
     }
 }

@@ -60,14 +60,14 @@ public record AdherenceDoseResponse(DateTimeOffset ScheduledAt, string LocalTime
 public record AdherenceDayResponse(
     string Date, int Taken, int Missed, int NoRecord, int Upcoming, int Waiting, IReadOnlyList<AdherenceDoseResponse> Doses);
 
-/// <summary>Days are newest first; Date is the patient's local date "yyyy-MM-dd". AdherencePercent is null when no dose has an outcome.</summary>
+/// <summary>Days are newest first; Date is the patient's local date "yyyy-MM-dd". AdherencePercent is null with fewer than 3 answered (Taken + Missed) doses; it is rounded down.</summary>
 public record AdherenceResponse(
-    Guid PatientId, string TimeZone, int TakenCount, int MissedCount, int NoRecordCount, int ScheduledPastCount,
+    Guid PatientId, string TimeZone, int TakenCount, int MissedCount, int NoRecordCount, int AnsweredCount,
     int? AdherencePercent, IReadOnlyList<AdherenceDayResponse> Days)
 {
     public static AdherenceResponse From(Patient patient, AdherenceResult r) => new(
         patient.Id, PatientSchedules.ZoneOf(patient).Id, r.TakenCount, r.MissedCount, r.NoRecordCount,
-        r.ScheduledPastCount, r.AdherencePercent,
+        r.AnsweredCount, r.AdherencePercent,
         r.Days.Select(d => new AdherenceDayResponse(
             d.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), d.Taken, d.Missed, d.NoRecord, d.Upcoming, d.Waiting,
             d.Doses.Select(x => new AdherenceDoseResponse(

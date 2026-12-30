@@ -3,7 +3,7 @@ using FluentAssertions;
 
 namespace DawaiSehat.Care.Tests.Adherence;
 
-// Test plan: CA-183 to CA-189. Pure code: no database, no clock. "Now" is Monday 7 Dec 2026, 12:00 in Karachi (07:00 UTC).
+// Test plan: CA-183 to CA-189, CA-199 to CA-201. Pure code: no database, no clock. "Now" is Monday 7 Dec 2026, 12:00 in Karachi (07:00 UTC).
 public class AdherenceCalculatorTests
 {
     private static readonly TimeZoneInfo Karachi = TimeZoneInfo.FindSystemTimeZoneById("Asia/Karachi");
@@ -65,7 +65,8 @@ public class AdherenceCalculatorTests
         result.TakenCount.Should().Be(2);
         result.MissedCount.Should().Be(1);
         result.NoRecordCount.Should().Be(4);
-        result.AdherencePercent.Should().Be(67); // 2 / (2 + 1), the NoRecord doses are not in it
+        result.AnsweredCount.Should().Be(3);
+        result.AdherencePercent.Should().Be(66); // 2 / (2 + 1) = 66.7, rounded DOWN; the NoRecord doses are not in it
     }
 
     [Fact] // CA-186
@@ -75,6 +76,7 @@ public class AdherenceCalculatorTests
 
         result.TakenCount.Should().Be(0);
         result.MissedCount.Should().Be(0);
+        result.AnsweredCount.Should().Be(0);
         result.NoRecordCount.Should().BeGreaterThan(0);
         result.AdherencePercent.Should().BeNull();
     }
@@ -107,5 +109,75 @@ public class AdherenceCalculatorTests
 
         day.Doses.Should().ContainSingle().Which.Medicines.Should().Be("A, B");
         day.Taken.Should().Be(1);
+    }
+
+    [Theory] // CA-199
+    [InlineData(1, 0, null)]  // 1 of 1 would say 100% from one answer
+    [InlineData(2, 0, null)]  // 2 of 2 as well
+    [InlineData(0, 3, 0)]     // 3 answers are enough, even when all are Missed
+    [InlineData(3, 0, 100)]
+    [InlineData(2, 1, 66)]    // 66.7 is rounded down, never up
+    public void ThePercentage_NeedsThreeAnsweredDoses_AndIsRoundedDown(int taken, int missed, int? expected)
+    {
+        // One medicine a day: the 7 days (all but today are past) hold up to 6 answers.
+        var rows = new Dictionary<DateTimeOffset, string>();
+        for (var i = 0; i < taken + missed; i++)
+            rows[At(Today.AddDays(-1 - i), 8)] = i < taken ? DoseOutcome.Taken : DoseOutcome.Missed;
+
+        var result = Run([Entry("A", "08:00")], rows);
+
+        result.AnsweredCount.Should().Be(taken + missed);
+        result.AdherencePercent.Should().Be(expected);
+    }
+
+    [Fact] // CA-199
+    public void OneMissedDoseInTwoHundred_DoesNotShow100()
+    {
+        // 20 doses a day for 10 days, "now" is the next day: 200 past doses, 199 Taken and 1 Missed.
+        var entries = Enumerable.Range(0, 20).Select(h => Entry("M" + h, $"{h:00}:00")).ToArray();
+        var rows = new Dictionary<DateTimeOffset, string>();
+        for (var d = 0; d < 10; d++)
+            for (var h = 0; h < 20; h++)
+                rows[At(Today.AddDays(-d), h)] = DoseOutcome.Taken;
+        rows[At(Today, 0)] = DoseOutcome.Missed;
+
+        var result = AdherenceCalculator.Calculate(entries, Karachi, Today, 10, Now.AddDays(1), rows);
+
+        result.AnsweredCount.Should().Be(200);
+        result.AdherencePercent.Should().Be(99);
+    }
+
+    [Fact] // CA-200
+    public void AClockChange_InLondon_KeepsEveryDoseOnItsOwnUtcMoment()
+    {
+        // London clocks go forward on Sunday 29 Mar 2026 (01:00 UTC). 08:00 local is 08:00 UTC on the 28th (GMT) but
+        // 07:00 UTC on the 29th and 30th (BST). A row at the wrong UTC moment would not match.
+        var london = TimeZoneInfo.FindSystemTimeZoneById("Europe/London");
+        var today = new DateOnly(2026, 3, 30);
+        var rows = new Dictionary<DateTimeOffset, string>
+        {
+            [new DateTimeOffset(2026, 3, 28, 8, 0, 0, TimeSpan.Zero)] = DoseOutcome.Taken,
+            [new DateTimeOffset(2026, 3, 29, 7, 0, 0, TimeSpan.Zero)] = DoseOutcome.Missed,
+            [new DateTimeOffset(2026, 3, 30, 7, 0, 0, TimeSpan.Zero)] = DoseOutcome.Taken,
+        };
+
+        var result = AdherenceCalculator.Calculate([Entry("A", "08:00")], london, today, 3,
+            new DateTimeOffset(2026, 3, 30, 12, 0, 0, TimeSpan.Zero), rows);
+
+        result.Days.Select(d => d.Doses.Single().Status).Should().Equal("Taken", "Missed", "Taken");
+        result.Days.Select(d => d.Doses.Single().ScheduledAt.Hour).Should().Equal(7, 7, 8);
+    }
+
+    [Fact] // CA-201
+    public void ADoseAtANonExistentLondonTime_StillGetsOneDoseOnThatDay()
+    {
+        // 01:30 on 29 Mar 2026 does not exist in London (01:00 became 02:00). The rule is the same as in Reminder:
+        // the zone's standard offset is used, so the dose is at 01:30 UTC and appears once.
+        var london = TimeZoneInfo.FindSystemTimeZoneById("Europe/London");
+
+        var result = AdherenceCalculator.Calculate([Entry("A", "01:30")], london, new DateOnly(2026, 3, 29), 1,
+            new DateTimeOffset(2026, 3, 29, 12, 0, 0, TimeSpan.Zero), NoRows);
+
+        result.Days[0].Doses.Should().ContainSingle().Which.ScheduledAt.Should().Be(new DateTimeOffset(2026, 3, 29, 1, 30, 0, TimeSpan.Zero));
     }
 }

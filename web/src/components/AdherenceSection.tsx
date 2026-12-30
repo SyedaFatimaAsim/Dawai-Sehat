@@ -43,7 +43,10 @@ export function AdherenceSection({ patientId }: { patientId: string }) {
   }, [patientId]);
 
   // Load now, then wait a minute AFTER each load has finished. The timer stops when the screen closes.
+  // A new patient starts from an empty screen: the old patient's doses must never be visible for another patient.
   useEffect(() => {
+    setData(null);
+    setError(null);
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -71,10 +74,18 @@ export function AdherenceSection({ patientId }: { patientId: string }) {
       {data && hasDoses && (
         <>
           <p className="adherence-summary">
-            Taken {data.takenCount} of {data.takenCount + data.missedCount} with a recorded answer; {data.noRecordCount} with no record.
-            {data.adherencePercent !== null && <strong> {data.adherencePercent}%</strong>}
+            {data.adherencePercent !== null
+              ? `Taken: ${data.adherencePercent}% (${data.takenCount} of ${data.answeredCount} answered doses)`
+              : `Not enough answers to give a percentage (Taken ${data.takenCount} of ${data.answeredCount} answered doses).`}
           </p>
-          <p className="muted">"No record" is not counted as missed: the app has no answer for that dose.</p>
+          <p className={data.noRecordCount > data.answeredCount ? "adherence-norecord prominent" : "adherence-norecord"}>
+            No record: {data.noRecordCount} {data.noRecordCount === 1 ? "dose" : "doses"}
+            {data.noRecordCount > data.answeredCount && " (more than the doses with an answer)"}
+          </p>
+          <p className="muted">
+            "No record" is not counted as missed: the app has no answer for that dose. History follows the current medicines,
+            schedule and time zone.
+          </p>
           <ul className="list">
             {data.days.map((day, index) => (
               <li key={day.date}>

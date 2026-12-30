@@ -88,7 +88,7 @@ export function PatientDetailPage({ patientId, onBack }: { patientId: string; on
       {medications && <MedicationList patientId={patientId} medications={medications} onChanged={load} />}
       {patient?.isActive && <MedicationForm patientId={patientId} onCreated={load} />}
       {patient && !patient.isActive && <p className="muted">Restore the patient to add medicines.</p>}
-      {patient && <AdherenceSection patientId={patientId} />}
+      {patient && <AdherenceSection key={patientId} patientId={patientId} />}
     </section>
   );
 }
