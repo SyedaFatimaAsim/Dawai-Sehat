@@ -135,3 +135,13 @@ legend { font-weight: 600; padding: 0 var(--space-2); }
   *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; }
   .spinner { animation: none; border-top-color: var(--color-primary); border-right-color: var(--color-primary); }
 }
+
+/* ---------- last 7 days (patient detail) ---------- */
+.adherence-summary { margin: var(--space-2) 0; }
+.adherence-norecord { margin: var(--space-2) 0; }
+.adherence-norecord.prominent { padding: var(--space-2) var(--space-3); border: 1px dashed #6b7686; border-radius: var(--radius-md); background: var(--color-neutral-bg); font-weight: 600; }
+.adherence-day { font-weight: 700; margin-bottom: var(--space-2); }
+.dose-strip { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); }
+.list .dose-strip li { background: none; border: 0; box-shadow: none; padding: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.dose-time-small { font-weight: 700; font-variant-numeric: tabular-nums; }
+@media (max-width: 480px) { .dose-strip { flex-direction: column; } }

@@ -45,9 +45,9 @@ public static class TodayEndpoints
 
         var result = patients.Select(patient =>
         {
-            var zone = ZoneOf(patient);
+            var zone = PatientSchedules.ZoneOf(patient);
             var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, zone).DateTime);
-            var entries = medications.Where(m => m.PatientId == patient.Id).SelectMany(ToEntries);
+            var entries = medications.Where(m => m.PatientId == patient.Id).SelectMany(PatientSchedules.ToEntries);
 
             var doses = DayPlan.ForDate(today, zone, entries).Select(dose =>
             {
@@ -64,13 +64,6 @@ public static class TodayEndpoints
 
         return Results.Ok(result);
     }
-
-    // A stored zone the server cannot resolve must not give a 500: use the default (start-up checks that it resolves).
-    private static TimeZoneInfo ZoneOf(Patient patient) =>
-        TimeZoneInfo.FindSystemTimeZoneById(TimeZones.IsValidId(patient.TimeZone) ? patient.TimeZone : Patient.DefaultTimeZone);
-
-    private static IEnumerable<ScheduleEntry> ToEntries(Medication m) =>
-        m.Schedules.Select(s => new ScheduleEntry(m.Name, m.Strength, m.StartDate, m.EndDate, s.TimeOfDay, s.DaysOfWeek));
 }
 
 /// <summary>One dose of today. LocalTime is the wall-clock time in the patient's time zone ("HH:mm"); Status is one of <see cref="TodayStatus"/>.</summary>

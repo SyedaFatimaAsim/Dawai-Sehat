@@ -2,6 +2,7 @@ using DawaiSehat.Care;
 using DawaiSehat.Care.Data;
 using DawaiSehat.Care.Data.Outbox;
 using DawaiSehat.Care.Domain;
+using DawaiSehat.Care.Features.Adherence;
 using DawaiSehat.Care.Features.Alerts;
 using DawaiSehat.Care.Features.Retention;
 using DawaiSehat.Care.Features.Auth;
@@ -142,6 +143,7 @@ app.MapPatients();
 app.MapMedications();
 app.MapAlerts();
 app.MapToday();
+app.MapAdherence();
 
 var hasDatabase = !string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("care-db"));
 var migrateOnly = args.Contains("--migrate");
