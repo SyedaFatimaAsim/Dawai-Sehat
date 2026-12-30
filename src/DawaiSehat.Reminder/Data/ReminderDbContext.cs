@@ -35,11 +35,16 @@ public class ReminderDbContext(DbContextOptions<ReminderDbContext> options) : Db
             e.Property(x => x.MediaId).HasColumnName("media_id").HasMaxLength(200);
             e.Property(x => x.SentAt).HasColumnName("sent_at");
             e.Property(x => x.ReceivedAt).HasColumnName("received_at");
+            e.Property(x => x.HandledAt).HasColumnName("handled_at");
+            e.Property(x => x.HandleAttempts).HasColumnName("handle_attempts").HasDefaultValue(0);
+            e.Property(x => x.LastAttemptAt).HasColumnName("last_attempt_at");
 
             // The second wall against duplicate webhook deliveries (architecture.md section 7).
             e.HasIndex(x => x.WhatsappMessageId).IsUnique().HasDatabaseName("ux_inbound_messages_whatsapp_message_id");
             // The retention job deletes old messages by received_at.
             e.HasIndex(x => x.ReceivedAt).HasDatabaseName("ix_inbound_messages_received_at");
+            // The reply retry sweeper looks only at messages not handled yet: a small index (two columns, so it is not the same index as the one above), almost empty in normal times.
+            e.HasIndex(x => new { x.ReceivedAt, x.HandleAttempts }).HasFilter("handled_at IS NULL").HasDatabaseName("ix_inbound_messages_unhandled");
         });
     }
 

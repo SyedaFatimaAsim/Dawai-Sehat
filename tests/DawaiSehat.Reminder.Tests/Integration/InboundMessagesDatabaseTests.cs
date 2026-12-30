@@ -40,7 +40,7 @@ public class InboundMessagesDatabaseTests(PostgresFixture postgres)
     {
         var connectionString = await postgres.CreateMigratedDatabaseAsync();
         await using var db = PostgresFixture.CreateContext(connectionString);
-        var store = new PostgresInboundMessageStore(db);
+        var store = new PostgresInboundMessageStore(db, TimeProvider.System);
 
         var added = await store.TryAddAsync(Text("wamid.1", "لے لی"), CancellationToken.None);
 
@@ -60,7 +60,7 @@ public class InboundMessagesDatabaseTests(PostgresFixture postgres)
     {
         var connectionString = await postgres.CreateMigratedDatabaseAsync();
         await using var db = PostgresFixture.CreateContext(connectionString);
-        var store = new PostgresInboundMessageStore(db);
+        var store = new PostgresInboundMessageStore(db, TimeProvider.System);
         var audio = new InboundMessage("wamid.A", "920000000001", InboundMessageType.Audio, null, "media-42", null, Now);
 
         (await store.TryAddAsync(audio, CancellationToken.None)).Should().BeTrue();
@@ -81,7 +81,7 @@ public class InboundMessagesDatabaseTests(PostgresFixture postgres)
         var message = new InboundMessage("wamid.TZ", "920000000001", InboundMessageType.Text, "le li",
             null, Now.ToOffset(karachi), Now.ToOffset(karachi));
 
-        (await new PostgresInboundMessageStore(db).TryAddAsync(message, CancellationToken.None)).Should().BeTrue();
+        (await new PostgresInboundMessageStore(db, TimeProvider.System).TryAddAsync(message, CancellationToken.None)).Should().BeTrue();
 
         var row = await db.InboundMessages.AsNoTracking().SingleAsync();
         row.ReceivedAt.Should().Be(Now);
@@ -96,7 +96,7 @@ public class InboundMessagesDatabaseTests(PostgresFixture postgres)
         var results = await Task.WhenAll(Enumerable.Range(0, 20).Select(async _ =>
         {
             await using var db = PostgresFixture.CreateContext(connectionString); // one context per "request"
-            return await new PostgresInboundMessageStore(db).TryAddAsync(Text("wamid.RACE"), CancellationToken.None);
+            return await new PostgresInboundMessageStore(db, TimeProvider.System).TryAddAsync(Text("wamid.RACE"), CancellationToken.None);
         }));
 
         results.Count(added => added).Should().Be(1);

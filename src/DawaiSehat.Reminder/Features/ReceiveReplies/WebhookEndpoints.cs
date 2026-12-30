@@ -117,9 +117,15 @@ public static class WebhookEndpoints
     // The message is already saved. Whatever goes wrong while acting on it must not change the 200 answer
     // (Meta would retry, and the duplicate would be skipped anyway). Log the error type only: messages may hold private data.
     // The handler is looked up inside the try, so even a missing database setting cannot turn the answer into a 500.
-    // KNOWN LIMIT: a handler failure is never retried. The message is stored, we answer 200, and if Meta redelivers it,
-    // the duplicate is skipped before the handler runs. Follow-up: a handled_at column plus a sweeper that re-runs
-    // stored messages that were never handled.
+    // Success (also for a message the handler ignores) sets handled_at. A failure counts one attempt and leaves handled_at empty:
+    // ReplyRetryService runs the handler again later. Delivery is AT-LEAST-ONCE: if the handler already sent its answer and then
+    // something failed, the retry can send the fixed answer a second time. Marking itself may fail too; that never changes the 200
+    // (the message then simply stays unhandled and is retried).
+    // The two marking calls do NOT use the request's cancellation token: if the client disconnects right after a successful handler,
+    // the message must still be marked handled, otherwise the sweeper would run it again and the patient would get a second answer.
+    // They get their own short timeout instead.
+    private static readonly TimeSpan MarkTimeout = TimeSpan.FromSeconds(5);
+
     private static async Task HandleSafelyAsync(IServiceProvider services, InboundMessage message,
         ILogger<Program> logger, CancellationToken cancellationToken)
     {
@@ -130,6 +136,30 @@ public static class WebhookEndpoints
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             logger.LogError("Reply handling failed: {ErrorType}", ex.GetType().Name);
+            await TryAsync(async (store, token) =>
+            {
+                var failure = await store.RecordFailureAsync(message.WhatsappMessageId, token);
+                var maxAttempts = services.GetRequiredService<IOptions<ReplyRetryOptions>>().Value.MaxAttempts;
+                // The sweeper warns when ITS try reaches the cap; this covers the webhook's own try (for example MaxAttempts = 1).
+                if (failure is not null && failure.Attempts >= maxAttempts)
+                    logger.LogWarning("Reply retry: message {RowId} reached {Max} attempts and stays unhandled.", failure.RowId, maxAttempts);
+            });
+            return;
+        }
+
+        await TryAsync((store, token) => store.MarkHandledAsync(message.WhatsappMessageId, token));
+
+        async Task TryAsync(Func<IInboundMessageStore, CancellationToken, Task> action)
+        {
+            try
+            {
+                using var timeout = new CancellationTokenSource(MarkTimeout);
+                await action(services.GetRequiredService<IInboundMessageStore>(), timeout.Token);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError("Marking the message failed: {ErrorType}", ex.GetType().Name);
+            }
         }
     }
 

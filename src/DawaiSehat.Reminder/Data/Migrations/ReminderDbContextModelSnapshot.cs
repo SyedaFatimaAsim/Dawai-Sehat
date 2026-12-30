@@ -97,6 +97,20 @@ namespace DawaiSehat.Reminder.Data.Migrations
                         .HasColumnType("character varying(32)")
                         .HasColumnName("from_number");
 
+                    b.Property<int>("HandleAttempts")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("handle_attempts");
+
+                    b.Property<DateTimeOffset?>("HandledAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("handled_at");
+
+                    b.Property<DateTimeOffset?>("LastAttemptAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("last_attempt_at");
+
                     b.Property<string>("MediaId")
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)")
@@ -130,6 +144,10 @@ namespace DawaiSehat.Reminder.Data.Migrations
                     b.HasIndex("WhatsappMessageId")
                         .IsUnique()
                         .HasDatabaseName("ux_inbound_messages_whatsapp_message_id");
+
+                    b.HasIndex("ReceivedAt", "HandleAttempts")
+                        .HasDatabaseName("ix_inbound_messages_unhandled")
+                        .HasFilter("handled_at IS NULL");
 
                     b.ToTable("inbound_messages", (string)null);
                 });

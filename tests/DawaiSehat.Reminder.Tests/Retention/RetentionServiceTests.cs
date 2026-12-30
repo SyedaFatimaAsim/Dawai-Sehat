@@ -121,6 +121,25 @@ public sealed class RetentionServiceTests(PostgresFixture postgres) : IAsyncLife
         (await Count("schedule_versions")).Should().Be(1);
     }
 
+    [Fact] // RM-164: the reply retry columns do not change the cleanup: old unhandled messages go by age like the others
+    public async Task Run_DeletesOldInboundMessages_AlsoWhenTheyWereNeverHandled()
+    {
+        await using (var db = PostgresFixture.CreateContext(_connectionString))
+        {
+            var unhandled = Inbound(Now.AddDays(-31));
+            unhandled.HandleAttempts = 5;
+            unhandled.LastAttemptAt = Now.AddDays(-31);
+            var handled = Inbound(Now.AddDays(-31));
+            handled.HandledAt = Now.AddDays(-31);
+            db.InboundMessages.AddRange(unhandled, handled, Inbound(Now.AddDays(-1)));
+            await db.SaveChangesAsync();
+        }
+
+        await Create().RunOnceAsync(CancellationToken.None);
+
+        (await Count("inbound_messages")).Should().Be(1); // only the young unhandled message stays
+    }
+
     [Fact] // RM-124
     public async Task Run_DeletesInSeveralBatches_UntilNothingOldIsLeft()
     {
