@@ -279,6 +279,27 @@ public class ScheduleEventHandlerTests(PostgresFixture postgres)
         restored.WelcomeAttempts.Should().Be(3);
     }
 
+    [Theory] // RM-147: only the patient's own START clears an opt-out; a Care event never sets or clears it
+    [InlineData(false)] // state after STOP then START
+    [InlineData(true)]  // state after STOP: opted_out_at is SET before the Care events and must stay unchanged
+    public async Task Patient_CareEvents_NeverTouchOptedOutAt(bool optedOut)
+    {
+        var cs = await postgres.CreateMigratedDatabaseAsync();
+        await HandlePatient(cs, Patient(PatientA, T0));
+        DateTimeOffset? optedOutAt = optedOut ? T0.AddSeconds(30) : null;
+        await using (var setup = PostgresFixture.CreateContext(cs))
+            await setup.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE patients SET opted_out_at = {optedOutAt}, welcomed_at = {T0} WHERE id = {PatientA}");
+
+        await HandlePatient(cs, Patient(PatientA, T0.AddMinutes(1), name: "Renamed", isActive: false));
+        await HandlePatient(cs, Patient(PatientA, T0.AddMinutes(2), name: "Renamed", isActive: true));
+
+        await using var check = PostgresFixture.CreateContext(cs);
+        var patient = await check.Patients.AsNoTracking().SingleAsync();
+        patient.OptedOutAt.Should().Be(optedOutAt);
+        patient.WelcomedAt.Should().Be(T0);
+    }
+
     [Fact] // RM-100
     public async Task Patient_ArchiveThenOlderActiveEventArrivingLate_IsStaleAndPatientStaysArchived()
     {

@@ -5,14 +5,19 @@ namespace DawaiSehat.Reminder.Features.HandleReplies;
 /// FOR FATIMA TO REVIEW (native speaker): spelling, tone and respect (aap) of every line below.
 /// No AI writes these. They contain no medical advice. The unwell text does NOT promise that a caregiver is
 /// told, because caregiver alerts are not built yet.
-/// REVIEW NOTE: StopConfirmation says "ask your family" to start again, but there is NO restart path yet (nothing
-/// clears opted_out_at). Decide the wording and the restart flow before real patients use this.
+/// REVIEW NOTE (STOP / START): StopConfirmation tells the patient to write "START". The welcome template is approved by
+/// Meta and cannot change, so this free-text answer carries the restart hint. StartConfirmation is new:
+/// check wording and respect. The accepted words are in ReplyHandler (StopWords, StartWords).
 /// </summary>
 public static class ReplyTexts
 {
-    /// <summary>Answer to STOP. Reminders end; nothing is promised about how to start again.</summary>
+    /// <summary>Answer to STOP. Reminders end; tells how to start again.</summary>
     public const string StopConfirmation =
-        "Theek hai, ab aap ko dawai ki yaad dehani nahi bheji jayegi. Dobara chahiye to apne ghar walon se kahein.";
+        "Theek hai, ab aap ko dawai ki yaad dehani nahi bheji jayegi. Dobara shuru karne ke liye START likhein.";
+
+    /// <summary>Answer to START from an opted-out patient.</summary>
+    public const string StartConfirmation =
+        "Shukriya, dawai ki yaad dehani dobara shuru kar di gayi hai. Band karne ke liye STOP likhein.";
 
     /// <summary>Answer to "le li".</summary>
     public const string Taken =

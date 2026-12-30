@@ -21,7 +21,9 @@ namespace DawaiSehat.Reminder.Features.HandleReplies;
 ///   (only for an active, not opted-out patient); if that update fails, the error type is logged and the message is still sent.
 ///   The send is tried twice before giving up. After it (also when it failed) one PatientUnwell event is written to the
 ///   outbox, best effort: if that write fails the error type is logged and nothing else changes.
-/// - STOP is checked on the whole message only ("stop", any case, spaces, surrounding punctuation or emoji are ok).
+/// - START (whole message, see StartWords) clears opted_out_at of an active opted-out patient and confirms; an active patient
+///   who is not opted out gets "already on"; an inactive patient gets nothing. Never touches welcomed_at.
+/// - STOP is checked on the whole message only (see StopWords; any case, spaces, surrounding punctuation or emoji are ok).
 ///   Only an active patient can opt out. It sets opted_out_at once, sends a fixed confirmation (also tried twice)
 ///   and does nothing else. STOP twice is fine: the date is kept, the confirmation is sent again.
 /// - Every other intent: ignored for an inactive or opted-out patient (no change, no answer).
@@ -52,9 +54,21 @@ public class ReplyHandler(
     /// <summary>Meta's clock may be a little ahead of ours; more than this is not believed.</summary>
     public static readonly TimeSpan MaxClockSkew = TimeSpan.FromMinutes(1);
 
-    // The whole message must be one of these (after trim, lower-case, spaces collapsed).
-    // Only English "stop": the welcome message promises exactly this word. Urdu words can be added after review.
-    private static readonly string[] StopWords = ["stop"];
+    // The whole message must be one of these (after Normalize: Unicode NFKC, ZWNJ/ZWJ and diacritics removed, Arabic yeh and
+    // kaf folded to the Urdu letters, edges trimmed, lower-case, spaces collapsed). The lists are normalised the same way.
+    // FOR FATIMA TO REVIEW (native speaker): every word below. "stop" is promised by the welcome message.
+    // A BARE "band" is deliberately NOT a STOP word: a patient may mean "the medicine is finished". The bare Urdu word
+    // (بند) is not one either, for the same reason; only the phrases "بند کرو" and "بند کریں" are.
+    // Only a whole message counts: "dawai band hai" is NOT a STOP.
+    private static readonly string[] StopWords = ["stop", "band karo", "band karein", "band kar do", "بند کرو", "بند کریں", "اسٹاپ", "روکیں"];
+
+    // Opt back in, same rules (whole message only), and ONLY for a patient who is opted out. FOR FATIMA TO REVIEW
+    // (native speaker): every word below. Only the patient's own message can do this; no dashboard, caregiver or Care
+    // event ever clears opted_out_at.
+    private static readonly string[] StartWords = ["start", "shuru", "dobara shuru", "shuru karo", "شروع"];
+
+    private static readonly HashSet<string> NormalizedStopWords = StopWords.Select(Normalize).ToHashSet();
+    private static readonly HashSet<string> NormalizedStartWords = StartWords.Select(Normalize).ToHashSet();
 
     public async Task HandleAsync(InboundMessage message, CancellationToken cancellationToken)
     {
@@ -73,6 +87,12 @@ public class ReplyHandler(
         if (patient.IsActive && IsStop(message.Body))
         {
             await OptOutAsync(patient, now, cancellationToken);
+            return;
+        }
+
+        if (patient.IsActive && patient.OptedOutAt is not null && IsStart(message.Body))
+        {
+            await OptInAsync(patient, cancellationToken);
             return;
         }
 
@@ -114,12 +134,24 @@ public class ReplyHandler(
         return at - now > MaxClockSkew ? now : at;
     }
 
-    private static bool IsStop(string body)
-    {
-        var normalized = Regex.Replace(TrimEdges(body), @"\s+", " ").ToLowerInvariant();
-        return StopWords.Contains(normalized);
-    }
+    private static bool IsStop(string body) => NormalizedStopWords.Contains(Normalize(body));
 
+    private static bool IsStart(string body) => NormalizedStartWords.Contains(Normalize(body));
+
+    // Makes spelling variants of the same word equal: a ZWNJ inside the word, Arabic kaf or yeh, a diacritic on a letter.
+    private static string Normalize(string text)
+    {
+        var folded = new StringBuilder();
+        foreach (var c in text.Normalize(NormalizationForm.FormKC))
+        {
+            if (c is '\u200C' or '\u200D') continue; // ZWNJ, ZWJ
+            if (CharUnicodeInfo.GetUnicodeCategory(c) == UnicodeCategory.NonSpacingMark) continue; // diacritics
+            // U+064A and U+0649 (Arabic yeh) become U+06CC (Urdu yeh); U+0643 (Arabic kaf) becomes U+06A9 (Urdu kaf)
+            folded.Append(c switch { 'ي' or 'ى' => 'ی', 'ك' => 'ک', _ => c });
+        }
+
+        return Regex.Replace(TrimEdges(folded.ToString()), @"\s+", " ").ToLowerInvariant();
+    }
     // Removes punctuation, symbols (emoji too) and whitespace at the start and end only: "Stop.", "STOP!", "stop 🙏".
     // Works on runes, because an emoji is two chars.
     private static string TrimEdges(string text)
@@ -145,7 +177,21 @@ public class ReplyHandler(
         logger.LogInformation("Patient {PatientId} opted out", patient.Id);
     }
 
-    // For safety texts and STOP: one more try if the first send fails. If the second fails too, the exception goes
+    // START (only called for a patient who looked opted out when the message was read). The guarded UPDATE is the ONLY
+    // authority: "WHERE opted_out_at IS NOT NULL" changes the row once. If the snapshot was stale (a parallel START already
+    // cleared it, or a STOP came in between) the update changes 0 rows and nothing is sent, so the race fails safe.
+    // welcomed_at is NOT touched, so a restart never triggers a second welcome. No catch-up: doses of the opted-out period
+    // were never created.
+    private async Task OptInAsync(PatientRow patient, CancellationToken cancellationToken)
+    {
+        var changed = await db.Patients.Where(p => p.Id == patient.Id && p.OptedOutAt != null)
+            .ExecuteUpdateAsync(set => set.SetProperty(p => p.OptedOutAt, (DateTimeOffset?)null), cancellationToken);
+        if (changed != 1) return;
+
+        await SendTwiceAsync(patient, ReplyTexts.StartConfirmation, cancellationToken);
+        logger.LogInformation("Patient {PatientId} opted in again", patient.Id);
+    }
+    // For safety texts, STOP and START: one more try if the first send fails. If the second fails too, the exception goes
     // to the caller (which logs the type). Only the error type is logged here.
     private async Task SendTwiceAsync(PatientRow patient, string text, CancellationToken cancellationToken)
     {
