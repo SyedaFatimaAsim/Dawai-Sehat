@@ -2,7 +2,7 @@
 
 A study guide for explaining this project in a technical interview. It is not a replacement for the code or for `README.md` and `docs/architecture.md`; it tells you **what to say, why each choice was made, and which questions to expect**. Read the code paths named here once before the interview, so you can open them if asked.
 
-State of the project when this was written (18 Dec 2026): the reminder loop, caregiver alerts, dashboard, patient edit/archive, UI polish, the Prescription skeleton, the medicine catalog and the embedding code are merged. Prescription **photo upload and reading (P3)** is in progress, **matching (P4)** and the **dashboard screen for prescriptions (P5)** are not built. Say this plainly; it is a strength, not a weakness (see section 12).
+State of the project (30 Dec 2026): everything planned for the 8 Dec deadline and the extended Prescription feature is merged: the reminder loop, caregiver alerts, dashboard, patient edit/archive, UI polish, the Prescription service (photo upload and reading, catalog matching, confirm step and dashboard screen), rate limiting in Care, the Redis scheduler lock with outbox `SKIP LOCKED`, and retention cleanup. What is not built is listed in section 12. Say this plainly; naming the limits is a strength, not a weakness.
 
 ---
 
@@ -21,7 +21,7 @@ Caregiver -> React dashboard -> Care service (care_db) --outbox--> Kafka care.pa
 Patient <-> WhatsApp (Meta Cloud API) <-> Reminder service (webhook + scheduler)
 Reminder --outbox--> Kafka doses (DoseTaken, DoseMissed, PatientUnwell) --> Care service (alerts, dose status, "today" screen)
 Care --> WhatsApp templates to the caregiver
-Prescription service (prescription_db with pgvector): skeleton, medicine catalog, embeddings; upload in progress
+Prescription service (prescription_db with pgvector): catalog, embeddings, upload, reading, matching, confirm
 ```
 
 Three services, because they change and fail for different reasons (ADR 001): Care is ordinary CRUD, Reminder must send reliably every tick even if Care is down, Prescription is slow and depends on an external AI model. **A failure in AI must never stop a reminder.**
@@ -58,7 +58,7 @@ Learn these as "decision, reason, trade-off". They are the heart of the intervie
 | 9 | **Fake WhatsApp sender** (`WhatsApp:UseFake`) | Runs without Meta; CI never calls real services | Real Meta needs a manual check (done once, 14 Dec 2026) |
 | 10 | **Pure `Domain/` classes** (DueDoseCalculator, ReplyParser, DayPlan, CatalogCsv) with no EF/HTTP | Unit-testable in milliseconds | Some code is copied between services on purpose (services share only `Contracts`) |
 | 11 | **Archive, not delete, for patients** | Keeps history and alerts; stops reminders | A number stays reserved; documented limit |
-| 12 | **Postgres advisory lock / SKIP LOCKED** planned instead of Redis (hardening plan) | No new technology for one job | Plan only, not built |
+| 12 | **Redis scheduler lock** (fail-open) plus **`SKIP LOCKED`** for the outbox (ADR 003) | Several instances stay safe; if Redis is down a reminder is still sent (a missed reminder is worse than a rare duplicate) | A duplicate WhatsApp message is possible if the lock expires or Redis is down; the unique index only prevents a duplicate dose row |
 
 ## 5. Care service (what to say)
 
@@ -103,7 +103,7 @@ Answers to expect:
 
 ## 9. Testing (know your numbers)
 
-- Counts (last verified): Reminder 406, Care 373, Prescription 291, dashboard 41 (Vitest), plus one Playwright click-through. Every test has an ID in `docs/testing/test-plan.md` (CA-, RM-, WEB-, PX-). The test report maps **safety rules to test IDs**.
+- Counts (last verified 30 Dec 2026): Reminder 464, Care 436, Prescription 291, dashboard 107 (Vitest), plus one Playwright click-through. Every test has an ID in `docs/testing/test-plan.md` (CA-, RM-, WEB-, PX-). The test report maps **safety rules to test IDs**.
 - Layers: pure unit tests on `Domain/`; API tests with `WebApplicationFactory`; **integration tests with Testcontainers** (real PostgreSQL, the pgvector image for Prescription); Vitest + Testing Library; Playwright in a real browser against the whole stack.
 - Techniques: a fixed `TimeProvider` (no real clock), fake WhatsApp/Gemini, tests that prove "the database decides" with parallel calls (two claims, one winner).
 - **Honest points:** a few tests were flaky once (Docker connection) and are documented; the e2e step for patient edit was written but first run later, and it found the CORS bug; CI does not run e2e.
@@ -122,7 +122,7 @@ Built in more than 30 small pull requests, one task per branch. For each task: a
 2. **What is the outbox pattern and why?** Save the event in the same transaction as the change; a background job publishes it. Avoids the dual-write problem (database saved, Kafka down).
 3. **What if the consumer gets the same event twice?** It records event ids in `processed_events` and skips repeats; unique indexes protect the rest.
 4. **What if events arrive out of order?** Snapshots plus `OccurredAt`: an older snapshot never overwrites a newer one. Per-patient key keeps order within a partition.
-5. **How do you prevent two reminders for one dose?** A unique index on (patient, scheduled time) and `INSERT ... ON CONFLICT DO NOTHING`; a single scheduler instance today, advisory lock planned.
+5. **How do you prevent two reminders for one dose?** A unique index on (patient, scheduled time) and `INSERT ... ON CONFLICT DO NOTHING`; the scheduler tick also runs only while a Redis lock is held (fail-open, so a rare duplicate message is possible; the index guarantees one dose row).
 6. **Reply and Missed timer race?** Guarded `UPDATE ... WHERE status='Pending'`; exactly one wins.
 7. **How do you handle time zones?** UTC in the database, local wall-clock times with IANA zone ids, conversion in a pure tested class, display in Asia/Karachi.
 8. **Why is "No record" not "Missed"?** Because a lost event or an outage must never look like the patient skipped a dose.
@@ -130,16 +130,16 @@ Built in more than 30 small pull requests, one task per branch. For each task: a
 10. **How do you keep AI out of the safety path?** Reminders, replies and doses are plain code. AI only in the Prescription service, behind interfaces, with human confirmation.
 11. **What did you do about prompt injection / hallucination?** No tools for the model, strict output validation and clamping, candidates-only selection, unreadable fields stay empty, caregiver confirms.
 12. **How do you test without Meta or Gemini?** Fakes and stub handlers; one manual real run per provider.
-13. **What would break with two instances?** The scheduler (double sends), outbox publishers (double publish). Fixes: advisory lock and `FOR UPDATE SKIP LOCKED`; written in the hardening plan.
+13. **What would break with two instances?** The scheduler (double sends) and the outbox publishers (double publish). Fixed with a Redis lock (ADR 003) and `FOR UPDATE SKIP LOCKED`; still per process: the rate limiter counters.
 14. **Rate limiting?** Built in Care (CA-148 to CA-160) with the built-in ASP.NET limiter, per IP for login and per caregiver for writes; the client IP behind a load balancer needs forwarded headers or everyone shares a bucket.
 15. **How do you handle secrets?** User-secrets locally, environment variables in production; a start-up check refuses weak keys.
 16. **What was the hardest bug?** Pick one: the stale Missed alert after restore (found by review), the CORS PUT bug (only a browser test sees it), the `\r` in copied secrets (`FormatException`), a Docker volume left in a bad state.
-17. **What would you do next?** Finish prescription upload and matching, STOP restart, Urdu STOP words, and a gateway.
+17. **What would you do next?** STOP restart and Urdu STOP words, the 7-day adherence view, a Playwright test for the Prescriptions screen, retrying failed reply handlers, and measuring Gemini on real prescriptions.
 18. **What are the limits?** Section 12.
 
 ## 12. Honest limits (say them before they are asked)
 
-No Redis scheduler lock (single instance only); rate limiting only in Care and in memory (one instance); Prescription has no cleanup job (Care and Reminder do); STOP is English only and has no restart path; a reply after Missed is not linked to that dose; a dose whose first reminder never went out stays Pending; Care alert retry gives up after 5 attempts; voice notes are stored and ignored; no gateway; the Prescriptions screen is only unit-tested, with no browser test (matching is built, its real accuracy is unmeasured); the catalog is not medically reviewed; Gemini accuracy on real handwriting is untested; real Meta was verified by one manual run; deployment is done by the owner. Naming these shows judgement.
+A duplicate reminder is possible if the Redis lock expires or Redis is down (fail-open on purpose); rate limiting only in Care and in memory (one Care instance); Prescription has no cleanup job (Care and Reminder do), and the Kafka retention rule for `processed_events` assumes the configured number; STOP is English only and has no restart path; a reply after Missed is not linked to that dose; a dose whose first reminder never went out stays Pending; Care alert retry gives up after 5 attempts; voice notes are stored and ignored; no gateway; the Prescriptions screen is only unit-tested, with no browser test (matching is built, its real accuracy is unmeasured); the catalog is not medically reviewed; Gemini accuracy on real handwriting is untested; real Meta was verified by one manual run; deployment is done by the owner. Naming these shows judgement.
 
 ## 13. Where to look in the code (open these before the interview)
 
@@ -166,7 +166,7 @@ No Redis scheduler lock (single instance only); rate limiting only in Care and i
 - **Consumer group:** Kafka members that share a topic's partitions; each message goes to one member.
 - **Guarded UPDATE:** an update with a condition, so only one of two racing writers succeeds.
 - **Row lock (`FOR UPDATE`):** blocks other writers of the same row until commit.
-- **Advisory lock:** a named Postgres lock used for "only one instance does this job".
+- **Redis lock:** a key with a random token and an expiry (`SET NX PX`) so only one instance runs a job; released only by its owner. **Fail-open:** if Redis is down, run anyway. **`SKIP LOCKED`:** a query skips rows another transaction holds.
 - **JWT `sub`:** the subject claim; here the caregiver id.
 - **CORS preflight:** the browser's `OPTIONS` question "may this origin send this method?".
 - **RAG:** retrieve trusted rows first, then let the model answer only from them.
