@@ -37,7 +37,7 @@ cd web && npm run e2e                             # end-to-end test, needs the s
 
 | Area | Tests | Passed | Failed | How it was measured |
 |---|---|---|---|---|
-| Reminder (`tests/DawaiSehat.Reminder.Tests`) | 526 | 526 | 0 | `dotnet test`, 30 Dec 2026 (62 new for the STOP restart path and Urdu STOP words, RM-135 to RM-147, on top of 33 new for data cleanup, RM-123 to RM-134, on top of 25 new since 15 Dec: scheduler lock, tick budget, Redis lock, two schedulers, two publishers, producer settings) |
+| Reminder (`tests/DawaiSehat.Reminder.Tests`) | 553 | 553 | 0 | `dotnet test`, 30 Dec 2026 (27 new for the retry of failed reply handlers, RM-148 to RM-164, on top of 62 new for the STOP restart path and Urdu STOP words, RM-135 to RM-147, on top of 33 new for data cleanup, RM-123 to RM-134, on top of 25 new since 15 Dec: scheduler lock, tick budget, Redis lock, two schedulers, two publishers, producer settings) |
 | Care (`tests/DawaiSehat.Care.Tests`) | 436 | 436 | 0 | `dotnet test`, 30 Dec 2026 (31 new for data cleanup, CA-172 to CA-182; the earlier hand-counted baseline of 404 was one too low, the measured baseline was 405) |
 | Prescription (`tests/DawaiSehat.Prescription.Tests`) | 291 (183 fast, 108 Integration) | 291 | 0 | `dotnet test`, 22 Dec 2026 |
 | Dashboard unit tests (`web/`) | 107 | 107 | 0 | `npm test`, 23 Dec 2026 (10 files; WEB-109 and WEB-110 are the 429 message); 64 of them are new for the Prescriptions screen (WEB-50 to WEB-108) |

@@ -54,6 +54,8 @@ var schedulerOn = builder.Services.AddReminderScheduler(builder.Configuration);
 var outboxOn = builder.Services.AddOutboxPublisher(builder.Configuration);
 // Deletes old rows (sent outbox rows, processed events, inbound messages). Off without a database or with Retention:Enabled=false.
 builder.Services.AddRetention(builder.Configuration);
+// Runs the reply handler again on stored patient messages it failed on (off without a database or with ReplyRetry:Enabled=false).
+builder.Services.AddReplyRetry(builder.Configuration);
 
 var useFake = builder.Configuration.GetValue("WhatsApp:UseFake", true);
 

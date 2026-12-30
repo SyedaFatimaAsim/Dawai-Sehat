@@ -12,4 +12,23 @@ public sealed class InMemoryInboundMessageStore : IInboundMessageStore
 
     public Task<bool> TryAddAsync(InboundMessage message, CancellationToken cancellationToken) =>
         Task.FromResult(_messages.TryAdd(message.WhatsappMessageId, message));
+
+    public ConcurrentQueue<string> Handled { get; } = new();
+    public ConcurrentQueue<string> Failed { get; } = new();
+
+    public Task MarkHandledAsync(string whatsappMessageId, CancellationToken cancellationToken)
+    {
+        Handled.Enqueue(whatsappMessageId);
+        return Task.CompletedTask;
+    }
+
+    public Task RecordFailureAsync(string whatsappMessageId, CancellationToken cancellationToken)
+    {
+        Failed.Enqueue(whatsappMessageId);
+        return Task.CompletedTask;
+    }
+
+    // The retry sweeper is tested against the real database (ReplyRetryTests).
+    public Task<ClaimedInboundMessage?> ClaimForRetryAsync(ReplyRetryOptions options, CancellationToken cancellationToken) =>
+        Task.FromResult<ClaimedInboundMessage?>(null);
 }
