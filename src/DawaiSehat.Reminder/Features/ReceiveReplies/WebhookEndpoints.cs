@@ -121,6 +121,11 @@ public static class WebhookEndpoints
     // ReplyRetryService runs the handler again later. Delivery is AT-LEAST-ONCE: if the handler already sent its answer and then
     // something failed, the retry can send the fixed answer a second time. Marking itself may fail too; that never changes the 200
     // (the message then simply stays unhandled and is retried).
+    // The two marking calls do NOT use the request's cancellation token: if the client disconnects right after a successful handler,
+    // the message must still be marked handled, otherwise the sweeper would run it again and the patient would get a second answer.
+    // They get their own short timeout instead.
+    private static readonly TimeSpan MarkTimeout = TimeSpan.FromSeconds(5);
+
     private static async Task HandleSafelyAsync(IServiceProvider services, InboundMessage message,
         ILogger<Program> logger, CancellationToken cancellationToken)
     {
@@ -131,19 +136,27 @@ public static class WebhookEndpoints
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             logger.LogError("Reply handling failed: {ErrorType}", ex.GetType().Name);
-            await TryAsync(store => store.RecordFailureAsync(message.WhatsappMessageId, cancellationToken));
+            await TryAsync(async (store, token) =>
+            {
+                var failure = await store.RecordFailureAsync(message.WhatsappMessageId, token);
+                var maxAttempts = services.GetRequiredService<IOptions<ReplyRetryOptions>>().Value.MaxAttempts;
+                // The sweeper warns when ITS try reaches the cap; this covers the webhook's own try (for example MaxAttempts = 1).
+                if (failure is not null && failure.Attempts >= maxAttempts)
+                    logger.LogWarning("Reply retry: message {RowId} reached {Max} attempts and stays unhandled.", failure.RowId, maxAttempts);
+            });
             return;
         }
 
-        await TryAsync(store => store.MarkHandledAsync(message.WhatsappMessageId, cancellationToken));
+        await TryAsync((store, token) => store.MarkHandledAsync(message.WhatsappMessageId, token));
 
-        async Task TryAsync(Func<IInboundMessageStore, Task> action)
+        async Task TryAsync(Func<IInboundMessageStore, CancellationToken, Task> action)
         {
             try
             {
-                await action(services.GetRequiredService<IInboundMessageStore>());
+                using var timeout = new CancellationTokenSource(MarkTimeout);
+                await action(services.GetRequiredService<IInboundMessageStore>(), timeout.Token);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex)
             {
                 logger.LogError("Marking the message failed: {ErrorType}", ex.GetType().Name);
             }

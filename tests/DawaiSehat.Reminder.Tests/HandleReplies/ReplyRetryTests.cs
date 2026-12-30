@@ -20,7 +20,7 @@ using Microsoft.Extensions.Options;
 
 namespace DawaiSehat.Reminder.Tests.HandleReplies;
 
-// Test plan: RM-148 to RM-160 (and RM-164 in RetentionServiceTests). A failed reply handler is retried by ReplyRetryService. Real PostgreSQL (Docker must be running),
+// Test plan: RM-148 to RM-160, RM-166 and RM-168 (and RM-164 in RetentionServiceTests). A failed reply handler is retried by ReplyRetryService. Real PostgreSQL (Docker must be running),
 // a clock the test moves forward, a recording WhatsApp sender, and a handler that wraps the real one and fails on demand.
 [Collection("postgres")]
 [Trait("Category", "Integration")]
@@ -324,8 +324,10 @@ public class ReplyRetryTests(PostgresFixture postgres) : IAsyncLifetime
         claimed.Should().BeNull();
     }
 
+    // The claim is protected twice: by FOR UPDATE SKIP LOCKED and by last_attempt_at (a claimed row is no longer due). This test shows the
+    // result (one handler call for four sweepers); RM-168 proves SKIP LOCKED on its own with a row lock held by another connection.
     [Fact] // RM-155
-    public async Task ParallelSweepers_ClaimAMessageOnlyOnce()
+    public async Task ParallelSweepers_HandleAMessageOnlyOnce()
     {
         await AddDose(Start.AddMinutes(-30));
         HandlerFailsForEverything();
@@ -416,5 +418,61 @@ public class ReplyRetryTests(PostgresFixture postgres) : IAsyncLifetime
         var all = _appLogs.AllText + "\n" + string.Join("\n", logger.Lines.Select(l => l.Text));
         all.Should().Contain("InvalidOperationException");
         all.Should().NotContain(Number).And.NotContain("seene").And.NotContain("dard").And.NotContain("wamid.SECRET1").And.NotContain("Ammi");
+    }
+
+    [Fact] // RM-166: honest window. A dose reply (Taken/Later/NotTaken) is ignored by ReplyHandler after 10 minutes (MaxReplyAge)
+    public async Task ADoseReply_RetriedAfterTenMinutes_IsMarkedHandled_WithNoChangeAndNoAnswer()
+    {
+        await AddDose(Start.AddMinutes(-30));
+        HandlerFailsForEverything();
+        await Say("le li", "wamid.LATE");
+        HandlerWorks();
+        _clock.Now = Start.AddMinutes(11);
+
+        await Sweeper().RunOnceAsync(CancellationToken.None);
+
+        (await Row("wamid.LATE")).HandledAt.Should().NotBeNull();
+        (await DoseStatusNow()).Should().Be(DoseStatus.Pending);
+        _sender.Texts.Should().BeEmpty();
+    }
+
+    [Fact] // RM-166: ... but an unwell reply is still really retried, up to MaxAgeMinutes
+    public async Task AnUnwellReply_RetriedAfterFiftyMinutes_IsStillAnswered()
+    {
+        HandlerFailsForEverything();
+        await Say("seene mein dard hai", "wamid.UNWELL2");
+        HandlerWorks();
+        _clock.Now = Start.AddMinutes(50);
+
+        await Sweeper().RunOnceAsync(CancellationToken.None);
+
+        _sender.Texts.Should().ContainSingle().Which.Should().Be(ReplyTexts.Unwell);
+    }
+
+    [Fact] // RM-168: SKIP LOCKED on its own: a row locked by another connection is skipped, not waited for
+    public async Task Claim_SkipsARowThatAnotherConnectionHasLocked()
+    {
+        HandlerFailsForEverything();
+        await Say("le li", "wamid.LOCKED");
+        _clock.Now = Start.AddMinutes(3);
+
+        await using var locker = new Npgsql.NpgsqlConnection(_cs);
+        await locker.OpenAsync();
+        await using var transaction = await locker.BeginTransactionAsync();
+        await using (var lockCommand = new Npgsql.NpgsqlCommand("SELECT id FROM inbound_messages FOR UPDATE", locker, transaction))
+            await lockCommand.ExecuteScalarAsync();
+
+        await using (var db = PostgresFixture.CreateContext(_cs))
+        {
+            var claimed = await new PostgresInboundMessageStore(db, _clock)
+                .ClaimForRetryAsync(new ReplyRetryOptions(), CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+            claimed.Should().BeNull(); // returned at once instead of waiting for the lock
+        }
+        (await Row("wamid.LOCKED")).HandleAttempts.Should().Be(1); // the skipped row was not counted
+
+        await transaction.RollbackAsync();
+        await using var db2 = PostgresFixture.CreateContext(_cs);
+        (await new PostgresInboundMessageStore(db2, _clock).ClaimForRetryAsync(new ReplyRetryOptions(), CancellationToken.None))
+            .Should().NotBeNull();
     }
 }

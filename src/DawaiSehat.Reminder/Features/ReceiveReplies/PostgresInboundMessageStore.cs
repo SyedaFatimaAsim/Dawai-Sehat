@@ -41,13 +41,23 @@ public sealed class PostgresInboundMessageStore(ReminderDbContext db, TimeProvid
             """, cancellationToken);
     }
 
-    public async Task RecordFailureAsync(string whatsappMessageId, CancellationToken cancellationToken)
+    public async Task<RecordedFailure?> RecordFailureAsync(string whatsappMessageId, CancellationToken cancellationToken)
     {
         var now = clock.GetUtcNow().ToUniversalTime();
-        await db.Database.ExecuteSqlInterpolatedAsync($"""
-            UPDATE inbound_messages SET handle_attempts = handle_attempts + 1, last_attempt_at = {now}
-            WHERE whatsapp_message_id = {whatsappMessageId} AND handled_at IS NULL
-            """, cancellationToken);
+        // RETURNING gives back the row id and the new attempt count (plain Npgsql command, like the claim below).
+        var connection = (NpgsqlConnection)db.Database.GetDbConnection();
+        if (connection.State != System.Data.ConnectionState.Open) await connection.OpenAsync(cancellationToken);
+
+        await using var command = new NpgsqlCommand("""
+            UPDATE inbound_messages SET handle_attempts = handle_attempts + 1, last_attempt_at = @now
+            WHERE whatsapp_message_id = @id AND handled_at IS NULL
+            RETURNING id, handle_attempts
+            """, connection);
+        command.Parameters.AddWithValue("now", now);
+        command.Parameters.AddWithValue("id", whatsappMessageId);
+
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken) ? new RecordedFailure(reader.GetGuid(0), reader.GetInt32(1)) : null;
     }
 
     public async Task<ClaimedInboundMessage?> ClaimForRetryAsync(ReplyRetryOptions options, CancellationToken cancellationToken)

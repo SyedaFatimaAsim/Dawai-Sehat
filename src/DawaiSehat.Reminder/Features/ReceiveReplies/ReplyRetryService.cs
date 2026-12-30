@@ -19,6 +19,11 @@ namespace DawaiSehat.Reminder.Features.ReceiveReplies;
 /// handled_at was written, the retry can send the fixed answer a second time. A Taken reply is protected (its UPDATE only changes a
 /// Pending dose); STOP, START and the unwell safety message can be repeated. A repeated safety message is accepted: a missing one is worse.
 ///
+/// What the retry really covers: ReplyHandler ignores a dose reply (Taken, Later, NotTaken) older than 10 minutes (MaxReplyAge), so such a
+/// reply retried later is marked handled with no change and no answer. Only an unwell reply is really retried for up to MaxAgeMinutes.
+/// A retried unwell reply can write a second PatientUnwell outbox row (new event id; Care does not dedupe), so a caregiver may get two alerts.
+/// A failed STOP retried after the patient's newer START can opt the patient out after the newer message (accepted). A reply from a number
+/// Reminder does not know yet is marked handled and never retried. Deploy: stop old Reminder instances before the migration (see the hand-off notes).
 /// Logs: row id, attempt number and error type only. Never a number, a name, the text or the WhatsApp message id.
 /// </summary>
 public sealed class ReplyRetryService(
