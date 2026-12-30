@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
 import type { Medication, Patient } from "../types";
+import { AdherenceSection } from "./AdherenceSection";
 import { Loading } from "./Feedback";
 import { FormError } from "./FormError";
 import { MedicationForm } from "./MedicationForm";
@@ -87,6 +88,7 @@ export function PatientDetailPage({ patientId, onBack }: { patientId: string; on
       {medications && <MedicationList patientId={patientId} medications={medications} onChanged={load} />}
       {patient?.isActive && <MedicationForm patientId={patientId} onCreated={load} />}
       {patient && !patient.isActive && <p className="muted">Restore the patient to add medicines.</p>}
+      {patient && <AdherenceSection patientId={patientId} />}
     </section>
   );
 }
