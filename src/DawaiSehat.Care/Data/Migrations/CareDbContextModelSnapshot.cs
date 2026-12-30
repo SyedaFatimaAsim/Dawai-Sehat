@@ -17,7 +17,7 @@ namespace DawaiSehat.Care.Data.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.13")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -70,6 +70,10 @@ namespace DawaiSehat.Care.Data.Migrations
                         .HasDatabaseName("ix_outbox_messages_unsent")
                         .HasFilter("sent_at IS NULL");
 
+                    b.HasIndex("SentAt")
+                        .HasDatabaseName("ix_outbox_messages_sent")
+                        .HasFilter("sent_at IS NOT NULL");
+
                     b.ToTable("outbox_messages", (string)null);
                 });
 
@@ -85,6 +89,9 @@ namespace DawaiSehat.Care.Data.Migrations
                         .HasColumnName("processed_at");
 
                     b.HasKey("EventId");
+
+                    b.HasIndex("ProcessedAt")
+                        .HasDatabaseName("ix_processed_events_processed_at");
 
                     b.ToTable("processed_events", (string)null);
                 });
@@ -255,6 +262,9 @@ namespace DawaiSehat.Care.Data.Migrations
                         .IsDescending(false, true)
                         .HasDatabaseName("ix_caregiver_alerts_caregiver_created");
 
+                    b.HasIndex(new[] { "CreatedAt" }, "ix_caregiver_alerts_created_at")
+                        .HasDatabaseName("ix_caregiver_alerts_created_at");
+
                     b.ToTable("caregiver_alerts", null, t =>
                         {
                             t.HasCheckConstraint("ck_caregiver_alerts_type", "type IN ('Missed', 'Unwell')");
@@ -286,6 +296,9 @@ namespace DawaiSehat.Care.Data.Migrations
                         .HasColumnName("updated_at");
 
                     b.HasKey("PatientId", "ScheduledAt");
+
+                    b.HasIndex("ScheduledAt")
+                        .HasDatabaseName("ix_dose_status_scheduled_at");
 
                     b.ToTable("dose_status", null, t =>
                         {

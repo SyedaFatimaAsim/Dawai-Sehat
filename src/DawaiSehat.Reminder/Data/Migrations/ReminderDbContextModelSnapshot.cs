@@ -124,6 +124,9 @@ namespace DawaiSehat.Reminder.Data.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("ReceivedAt")
+                        .HasDatabaseName("ix_inbound_messages_received_at");
+
                     b.HasIndex("WhatsappMessageId")
                         .IsUnique()
                         .HasDatabaseName("ux_inbound_messages_whatsapp_message_id");
@@ -177,6 +180,10 @@ namespace DawaiSehat.Reminder.Data.Migrations
                     b.HasIndex("CreatedAt")
                         .HasDatabaseName("ix_outbox_messages_unsent")
                         .HasFilter("sent_at IS NULL");
+
+                    b.HasIndex("SentAt")
+                        .HasDatabaseName("ix_outbox_messages_sent")
+                        .HasFilter("sent_at IS NOT NULL");
 
                     b.ToTable("outbox_messages", (string)null);
                 });
@@ -309,6 +316,9 @@ namespace DawaiSehat.Reminder.Data.Migrations
                         .HasColumnName("processed_at");
 
                     b.HasKey("EventId");
+
+                    b.HasIndex("ProcessedAt")
+                        .HasDatabaseName("ix_processed_events_processed_at");
 
                     b.ToTable("processed_events", (string)null);
                 });

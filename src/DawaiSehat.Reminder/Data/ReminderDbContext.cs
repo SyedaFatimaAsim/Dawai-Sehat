@@ -38,6 +38,8 @@ public class ReminderDbContext(DbContextOptions<ReminderDbContext> options) : Db
 
             // The second wall against duplicate webhook deliveries (architecture.md section 7).
             e.HasIndex(x => x.WhatsappMessageId).IsUnique().HasDatabaseName("ux_inbound_messages_whatsapp_message_id");
+            // The retention job deletes old messages by received_at.
+            e.HasIndex(x => x.ReceivedAt).HasDatabaseName("ix_inbound_messages_received_at");
         });
     }
 
@@ -93,6 +95,8 @@ public class ReminderDbContext(DbContextOptions<ReminderDbContext> options) : Db
             e.HasKey(x => x.EventId);
             e.Property(x => x.EventId).HasColumnName("event_id").ValueGeneratedNever();
             e.Property(x => x.ProcessedAt).HasColumnName("processed_at");
+            // The retention job deletes old ids by processed_at.
+            e.HasIndex(x => x.ProcessedAt).HasDatabaseName("ix_processed_events_processed_at");
         });
     }
 
@@ -114,6 +118,8 @@ public class ReminderDbContext(DbContextOptions<ReminderDbContext> options) : Db
 
             // The publisher only looks for unsent rows, oldest first. A partial index keeps it small: sent rows are not in it.
             e.HasIndex(x => x.CreatedAt).HasFilter("sent_at IS NULL").HasDatabaseName("ix_outbox_messages_unsent");
+            // The retention job deletes sent rows by sent_at. The mirror image of the index above: only sent rows are in it.
+            e.HasIndex(x => x.SentAt).HasFilter("sent_at IS NOT NULL").HasDatabaseName("ix_outbox_messages_sent");
         });
     }
 

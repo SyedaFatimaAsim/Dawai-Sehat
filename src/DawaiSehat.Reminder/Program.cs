@@ -3,6 +3,7 @@ using DawaiSehat.Reminder.Data.Outbox;
 using DawaiSehat.Reminder.Features.HandleReplies;
 using DawaiSehat.Reminder.Features.ReceiveReplies;
 using DawaiSehat.Reminder.Features.SendReminders;
+using DawaiSehat.Reminder.Features.Retention;
 using DawaiSehat.Reminder.Features.SyncSchedules;
 using DawaiSehat.Reminder.Messaging;
 using DawaiSehat.Reminder.Messaging.Interfaces;
@@ -45,6 +46,8 @@ var schedulerLockOn = builder.Services.AddSchedulerLock(builder.Configuration);
 var schedulerOn = builder.Services.AddReminderScheduler(builder.Configuration);
 // Sends the DoseMissed and PatientUnwell events from the outbox table to Kafka (off without ConnectionStrings:kafka).
 var outboxOn = builder.Services.AddOutboxPublisher(builder.Configuration);
+// Deletes old rows (sent outbox rows, processed events, inbound messages). Off without a database or with Retention:Enabled=false.
+builder.Services.AddRetention(builder.Configuration);
 
 var useFake = builder.Configuration.GetValue("WhatsApp:UseFake", true);
 
